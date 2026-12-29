@@ -1,0 +1,1026 @@
+namespace blood_local_rails
+
+// =============================================================================
+// 1. Australia — NPP / Osko (BSB, AU Account, PayID, ATO ABN Mod-89, Scheme)
+// =============================================================================
+
+test "AU BSB normalization, leading zeros, bank prefix rejection, and state classification" {
+    assert normalize_bsb("062000")? == "062-000"
+    assert normalize_bsb("062-000")? == "062-000"
+    assert normalize_bsb("012345")? == "012-345"
+    assert normalize_bsb("100000")? == "100-000"
+    assert normalize_bsb("923-100")? == "923-100"
+    assert normalize_bsb("092-002")? == "092-002"
+    assert normalize_bsb("650-000")? == "650-000"
+    validate_bsb("032000")?
+    validate_bsb("082-001")?
+
+    // Geographic state classification from 3rd digit
+    assert classify_bsb_state("062000")? == AuBsbState.NswAct
+    assert classify_bsb_state("923-100")? == AuBsbState.Vic
+    assert classify_bsb_state("484-799")? == AuBsbState.Qld
+    assert classify_bsb_state("065-000")? == AuBsbState.SaNt
+    assert classify_bsb_state("306-089")? == AuBsbState.Wa
+    assert classify_bsb_state("067-000")? == AuBsbState.Tas
+    assert classify_bsb_state("650-000")? == AuBsbState.National
+    assert classify_bsb_state("111-879")? == AuBsbState.National
+    assert classify_bsb_state("808-000")? == AuBsbState.National
+    assert classify_bsb_state("939-000")? == AuBsbState.National
+
+    // Invalid bank prefix 00x-xxx and all-zeros
+    assert (try normalize_bsb("000000")) == .Err(Error.InvalidBsb)
+    assert (try normalize_bsb("000-000")) == .Err(Error.InvalidBsb)
+    assert (try normalize_bsb("002-123")) == .Err(Error.InvalidBsb)
+    assert (try normalize_bsb("009999")) == .Err(Error.InvalidBsb)
+
+    // Invalid lengths, wrong separator, and non-digit ASCII boundaries ('/' and ':')
+    assert (try normalize_bsb("")) == .Err(Error.InvalidBsb)
+    assert (try normalize_bsb("06200")) == .Err(Error.InvalidBsb)
+    assert (try normalize_bsb("0620000")) == .Err(Error.InvalidBsb)
+    assert (try normalize_bsb("062 000")) == .Err(Error.InvalidBsb)
+    assert (try normalize_bsb("06-2000")) == .Err(Error.InvalidBsb)
+    assert (try normalize_bsb("062/00")) == .Err(Error.InvalidBsb)
+    assert (try normalize_bsb("062:00")) == .Err(Error.InvalidBsb)
+    assert (try normalize_bsb("06/-000")) == .Err(Error.InvalidBsb)
+    assert (try normalize_bsb("062-00:")) == .Err(Error.InvalidBsb)
+    assert (try validate_bsb("000-000")) == .Err(Error.InvalidBsb)
+    assert (try classify_bsb_state("000-000")) == .Err(Error.InvalidBsb)
+}
+
+test "AU account number standard APCA bounds (4..=9) and custom bounds" {
+    validate_au_account_number("1234")?
+    validate_au_account_number("0001")?
+    validate_au_account_number("123456789")?
+    validate_au_account_number("000000009")?
+
+    // Length boundaries: 3 too short, 10 too long
+    assert (try validate_au_account_number("")) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_au_account_number("123")) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_au_account_number("1234567890")) == .Err(Error.InvalidAccountNumber)
+
+    // All-zeros rejected
+    assert (try validate_au_account_number("0000")) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_au_account_number("000000000")) == .Err(Error.InvalidAccountNumber)
+
+    // Non-digit bytes
+    assert (try validate_au_account_number("123/")) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_au_account_number("123:")) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_au_account_number("1234A")) == .Err(Error.InvalidAccountNumber)
+
+    // Custom length bounds (including exact min_len == max_len)
+    validate_au_account_number_len("1", 1, 9)?
+    validate_au_account_number_len("1234", 4, 4)?
+    assert (try validate_au_account_number_len("1", 0, 9)) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_au_account_number_len("1234", 5, 4)) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_au_account_number_len("1234", 5, 8)) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_au_account_number_len("123456", 2, 5)) == .Err(Error.InvalidAccountNumber)
+}
+
+test "AU ATO ABN weighted mod-89 checksum golden vectors and single-digit perturbations" {
+    // Official ATO valid ABNs (ATO 51 824 753 556, 53 004 085 616, 83 914 571 673, 33 051 775 556)
+    validate_abn("51824753556")?
+    validate_abn("53004085616")?
+    validate_abn("83914571673")?
+    validate_abn("33051775556")?
+    assert normalize_abn("51 824 753 556")? == "51824753556"
+    assert normalize_abn("53 004 085 616")? == "53004085616"
+    assert normalize_abn("  51 824 753 556  ")? == "51824753556"
+
+    // Exact raw-length boundary (32 accepted, 33 rejected)
+    let raw32: str = "51 824 753 556                  "
+    assert raw32.len() == 32
+    assert normalize_abn(raw32)? == "51824753556"
+    let raw33: str = "51 824 753 556                   "
+    assert raw33.len() == 33
+    assert (try normalize_abn(raw33)) == .Err(Error.InvalidAbn)
+
+    // Perturb every single digit position (0..11) of 51824753556: every single weight matters!
+    let base: [u8] = "51824753556"
+    for pos in 0..11 {
+        let mut_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(11)
+        for j in 0..11 {
+            if j == pos {
+                let d: u8 = base[j] - '0'
+                let nd: u8 = if d == 9u8 { 1u8 } else { d + 1u8 }
+                mut_buf.push_byte('0' + nd)
+            } else {
+                mut_buf.push_byte(base[j])
+            }
+        }
+        let bad: str = mut_buf.to_str() ?? ""
+        assert (try validate_abn(bad)) == .Err(Error.InvalidAbn)
+    }
+
+    // Leading zero rejected (d0 == 0 cannot subtract 1)
+    assert (try validate_abn("01824753556")) == .Err(Error.InvalidAbn)
+    // Wrong length, empty, spaces in strict validate_abn, hyphens/non-digits in normalize_abn
+    assert (try validate_abn("5182475355")) == .Err(Error.InvalidAbn)
+    assert (try validate_abn("518247535560")) == .Err(Error.InvalidAbn)
+    assert (try validate_abn("51 824 753 556")) == .Err(Error.InvalidAbn)
+    assert (try validate_abn("5182475355A")) == .Err(Error.InvalidAbn)
+    // Adversarial non-digit ABN whose raw ASCII offset sum happens to be 0 mod 89
+    assert (try validate_abn("5A824753018")) == .Err(Error.InvalidAbn)
+    assert (try normalize_abn("")) == .Err(Error.InvalidAbn)
+    assert (try normalize_abn("51-824-753-556")) == .Err(Error.InvalidAbn)
+    assert (try normalize_abn("51 824 753 55")) == .Err(Error.InvalidAbn)
+    assert (try normalize_abn("12 345 678 901")) == .Err(Error.InvalidAbn)
+}
+
+test "AU PayID validation and canonicalization across Email, Phone, ABN, and OrgId" {
+    // Email: RFC-style ASCII + lowercase normalization
+    assert normalize_payid(PayIdType.Email, "Alice.Smith+Pay@Example.COM.AU")? == "alice.smith+pay@example.com.au"
+    assert normalize_payid(PayIdType.Email, "a@b.co")? == "a@b.co"
+    assert normalize_payid(PayIdType.Email, "u!#$%&'*+-/=?^_`{|}~@sub-1.bank.au")? == "u!#$%&'*+-/=?^_`{|}~@sub-1.bank.au"
+    validate_payid(PayIdType.Email, "treasury@example.com.au")?
+
+    // Email exact length & structural rejections
+    assert (try normalize_payid(PayIdType.Email, "")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "a@")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "a@b.")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "a@b.c")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "@example.com")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "a@@example.com")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "a@example")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, ".alice@example.com")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "alice.@example.com")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "ali..ce@example.com")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "alice@.example.com")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "alice@example.com.")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "alice@-example.com")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "alice@example-.com")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "alice@ex_ample.com")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "alice@example.12")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "ali ce@example.com")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Email, "alice@a..com")) == .Err(Error.InvalidPayId)
+
+    // Email local part exact 64 vs 65 boundary, domain label 63 vs 64, total 254 vs 255
+    let local64: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    assert local64.len() == 64
+    assert normalize_payid(PayIdType.Email, "${local64}@example.com")? == "${local64}@example.com"
+    assert (try normalize_payid(PayIdType.Email, "${local64}a@example.com")) == .Err(Error.InvalidPayId)
+    let lbl63: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    assert lbl63.len() == 63
+    assert normalize_payid(PayIdType.Email, "a@${lbl63}.au")? == "a@${lbl63}.au"
+    assert (try normalize_payid(PayIdType.Email, "a@${lbl63}b.au")) == .Err(Error.InvalidPayId)
+    let dom254: str = "a@${lbl63}.${lbl63}.${lbl63}.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.au"
+    assert dom254.len() == 254
+    assert normalize_payid(PayIdType.Email, dom254)? == dom254
+    assert (try normalize_payid(PayIdType.Email, "a${dom254}")) == .Err(Error.InvalidPayId)
+
+    // Phone: strict E.164 +61-4XXXXXXXX / +614XXXXXXXX -> +61-4XXXXXXXX
+    assert normalize_payid(PayIdType.Phone, "+61412345678")? == "+61-412345678"
+    assert normalize_payid(PayIdType.Phone, "+61-412345678")? == "+61-412345678"
+    assert normalize_payid(PayIdType.Phone, "+61-400000000")? == "+61-400000000"
+    assert (try normalize_payid(PayIdType.Phone, "0412345678")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "+61212345678")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "+61-212345678")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "+62412345678")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "-61412345678")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "+51412345678")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "+61 412345678")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "-61-412345678")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "+51-412345678")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "+62-412345678")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "+61-4a2345678")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "+61-41234567a")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "+61-41234567")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.Phone, "+61-4123456789")) == .Err(Error.InvalidPayId)
+
+    // ABN PayID
+    assert normalize_payid(PayIdType.Abn, "51 824 753 556")? == "51824753556"
+    assert (try normalize_payid(PayIdType.Abn, "51 824 753 557")) == .Err(Error.InvalidAbn)
+
+    // OrgId PayID
+    assert normalize_payid(PayIdType.OrgId, "A")? == "A"
+    assert normalize_payid(PayIdType.OrgId, "ACME-AU.PAY.01")? == "ACME-AU.PAY.01"
+    assert (try normalize_payid(PayIdType.OrgId, "")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.OrgId, ".ACME")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.OrgId, "ACME.")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.OrgId, "-ACME")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.OrgId, "ACME-")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.OrgId, "ACME..AU")) == .Err(Error.InvalidPayId)
+    assert (try normalize_payid(PayIdType.OrgId, "ACME_AU")) == .Err(Error.InvalidPayId)
+    let org256: str = "${local64}${local64}${local64}${local64}"
+    assert org256.len() == 256
+    assert normalize_payid(PayIdType.OrgId, org256)? == org256
+    assert (try normalize_payid(PayIdType.OrgId, "${org256}a")) == .Err(Error.InvalidPayId)
+}
+
+test "AU NPP / Osko scheme profile validation, limits, overlay description bounds, and PayID routing" {
+    let prof_std: AuNppProfile = AuNppProfile.standard()
+    assert prof_std.max_amount_minor == NPP_SCHEME_MAX_MINOR
+    assert prof_std.osko_overlay == true
+
+    // Custom cap bounds
+    let prof_base: AuNppProfile = AuNppProfile.with_cap(500_000, false)?
+    assert (try AuNppProfile.with_cap(0, true)) == .Err(Error.InvalidAmount)
+    assert (try AuNppProfile.with_cap(NPP_SCHEME_MAX_MINOR + 1, true)) == .Err(Error.AmountExceedsLimit)
+
+    // 280-char Osko overlay description accepted on Osko, rejected on base NPP (> 140)
+    let chunk70: str = "0123456789012345678901234567890123456789012345678901234567890123456789"
+    let desc140: str = "${chunk70}${chunk70}"
+    let desc280: str = "${desc140}${desc140}"
+    assert desc140.len() == 140 && desc280.len() == 280
+
+    let p_osko: Pacs008RailProfile = validate_au_npp_payment(prof_std, PaymentInstruction {
+        rail: Rail.AuNpp,
+        currency: "AUD",
+        amount_minor: NPP_SCHEME_MAX_MINOR,
+        debtor_id: "062000/12345678",
+        creditor_id: "email:Alice@Example.AU",
+        end_to_end_id: "NPP-E2E-123456789012345678901234567",
+        remittance_info: desc280.clone(),
+    })?
+    assert p_osko.clearing_system_code == "NPP"
+    assert p_osko.local_instrument == "OSKO"
+    assert p_osko.debtor_id == "062-000/12345678"
+    assert p_osko.creditor_id == "email:alice@example.au"
+
+    // 281 chars fails on Osko
+    assert (try validate_au_npp_payment(prof_std, PaymentInstruction {
+        rail: Rail.AuNpp,
+        currency: "AUD",
+        amount_minor: 100,
+        debtor_id: "phone:+61412345678",
+        creditor_id: "orgid:ACME-AU.1",
+        end_to_end_id: "E2E-1",
+        remittance_info: "${desc280}x",
+    })) == .Err(Error.InvalidReference)
+
+    // Base NPP (osko_overlay: false) uses local_instrument "NPP" and 140-char remittance limit
+    let p_base: Pacs008RailProfile = validate_au_npp_payment(prof_base, PaymentInstruction {
+        rail: Rail.AuNpp,
+        currency: "AUD",
+        amount_minor: 500_000,
+        debtor_id: "phone:+61412345678",
+        creditor_id: "orgid:ACME-AU.1",
+        end_to_end_id: "E2E-BASE",
+        remittance_info: desc140.clone(),
+    })?
+    assert p_base.local_instrument == "NPP"
+    assert p_base.debtor_id == "phone:+61-412345678"
+    assert p_base.creditor_id == "orgid:ACME-AU.1"
+
+    assert (try validate_au_npp_payment(prof_base, PaymentInstruction {
+        rail: Rail.AuNpp,
+        currency: "AUD",
+        amount_minor: 100,
+        debtor_id: "abn:51 824 753 556",
+        creditor_id: "062-000/12345678",
+        end_to_end_id: "E2E-BASE",
+        remittance_info: "${desc140}x",
+    })) == .Err(Error.InvalidReference)
+
+    // Currency mismatch, rail mismatch, zero/over-cap amount, bad participant
+    assert (try validate_au_npp_payment(prof_std, PaymentInstruction {
+        rail: Rail.UkFps,
+        currency: "AUD",
+        amount_minor: 100,
+        debtor_id: "062000/12345678",
+        creditor_id: "062000/87654321",
+        end_to_end_id: "E2E-1",
+        remittance_info: "",
+    })) == .Err(Error.InvalidRail)
+    assert (try validate_au_npp_payment(prof_std, PaymentInstruction {
+        rail: Rail.AuNpp,
+        currency: "USD",
+        amount_minor: 100,
+        debtor_id: "062000/12345678",
+        creditor_id: "062000/87654321",
+        end_to_end_id: "E2E-1",
+        remittance_info: "",
+    })) == .Err(Error.InvalidCurrency)
+    assert (try validate_au_npp_payment(prof_base, PaymentInstruction {
+        rail: Rail.AuNpp,
+        currency: "AUD",
+        amount_minor: 0,
+        debtor_id: "062000/12345678",
+        creditor_id: "062000/87654321",
+        end_to_end_id: "E2E-1",
+        remittance_info: "",
+    })) == .Err(Error.InvalidAmount)
+    assert (try validate_au_npp_payment(prof_base, PaymentInstruction {
+        rail: Rail.AuNpp,
+        currency: "AUD",
+        amount_minor: 500_001,
+        debtor_id: "062000/12345678",
+        creditor_id: "062000/87654321",
+        end_to_end_id: "E2E-1",
+        remittance_info: "",
+    })) == .Err(Error.AmountExceedsLimit)
+    assert (try normalize_au_participant_id("062000")) == .Err(Error.InvalidParticipantId)
+    assert (try normalize_au_participant_id("/12345678")) == .Err(Error.InvalidParticipantId)
+    assert (try normalize_au_participant_id("062000/")) == .Err(Error.InvalidParticipantId)
+    assert (try normalize_au_participant_id("062000/1234/5678")) == .Err(Error.InvalidParticipantId)
+    assert (try normalize_au_participant_id("email:")) == .Err(Error.InvalidPayId)
+    assert (try normalize_au_participant_id("phone:")) == .Err(Error.InvalidPayId)
+    assert (try normalize_au_participant_id("abn:")) == .Err(Error.InvalidAbn)
+    assert (try normalize_au_participant_id("orgid:")) == .Err(Error.InvalidPayId)
+}
+
+// =============================================================================
+// 2. United States — FedNow & RTP (ABA RTN, Districts, Account, Scheme Caps)
+// =============================================================================
+
+test "US ABA routing transit number district boundaries, mod-10 checksum, and check digit" {
+    // Valid golden RTNs across every permitted district band: 00..=12, 21..=32, 61..=72, 80
+    validate_aba_routing("000000013")? // district 00 (US Gov)
+    validate_aba_routing("011000015")? // district 01 (Fed Boston)
+    validate_aba_routing("021000021")? // district 02 (JPMorgan NY)
+    validate_aba_routing("121000358")? // district 12 (BofA CA)
+    validate_aba_routing("211370545")? // district 21 (Thrift low bound)
+    validate_aba_routing("322271627")? // district 32 (Thrift high bound)
+    validate_aba_routing("611000017")? // district 61 (Electronic low bound)
+    validate_aba_routing("721000017")? // district 72 (Electronic high bound)
+    validate_aba_routing("800000006")? // district 80 (Traveler's cheque)
+
+    // District helper exact boundary checks
+    assert is_valid_aba_district(0)
+    assert is_valid_aba_district(12)
+    assert !is_valid_aba_district(13)
+    assert !is_valid_aba_district(20)
+    assert is_valid_aba_district(21)
+    assert is_valid_aba_district(32)
+    assert !is_valid_aba_district(33)
+    assert !is_valid_aba_district(60)
+    assert is_valid_aba_district(61)
+    assert is_valid_aba_district(72)
+    assert !is_valid_aba_district(73)
+    assert !is_valid_aba_district(79)
+    assert is_valid_aba_district(80)
+    assert !is_valid_aba_district(81)
+    assert !is_valid_aba_district(99)
+
+    // Invalid districts even with mathematically valid mod-10 checksum!
+    assert (try validate_aba_routing("130000006")) == .Err(Error.InvalidAbaRouting) // 3*1 + 7*3 + 6 = 30
+    assert (try validate_aba_routing("200000004")) == .Err(Error.InvalidAbaRouting) // 3*2 + 4 = 10
+    assert (try validate_aba_routing("330000000")) == .Err(Error.InvalidAbaRouting) // 3*3 + 7*3 = 30
+    assert (try validate_aba_routing("600000002")) == .Err(Error.InvalidAbaRouting) // 3*6 + 2 = 20
+    assert (try validate_aba_routing("730000008")) == .Err(Error.InvalidAbaRouting) // 3*7 + 7*3 + 8 = 50
+    assert (try validate_aba_routing("790000006")) == .Err(Error.InvalidAbaRouting) // 3*7 + 7*9 + 6 = 90
+    assert (try validate_aba_routing("810000009")) == .Err(Error.InvalidAbaRouting) // 3*8 + 7*1 + 9 = 40
+
+    // All-zeros, wrong length, non-digits, and bad checksums across all 3 weight groups
+    assert (try validate_aba_routing("000000000")) == .Err(Error.InvalidAbaRouting)
+    assert (try validate_aba_routing("02100002")) == .Err(Error.InvalidAbaRouting)
+    assert (try validate_aba_routing("0210000210")) == .Err(Error.InvalidAbaRouting)
+    assert (try validate_aba_routing("02100002A")) == .Err(Error.InvalidAbaRouting)
+    assert (try validate_aba_routing("021000022")) == .Err(Error.InvalidAbaRouting) // d8
+    assert (try validate_aba_routing("021000031")) == .Err(Error.InvalidAbaRouting) // d7 (weight 7)
+    assert (try validate_aba_routing("021000121")) == .Err(Error.InvalidAbaRouting) // d6 (weight 3)
+    assert (try validate_aba_routing("021001021")) == .Err(Error.InvalidAbaRouting) // d5 (weight 1)
+
+    // Check digit computation (covers rem == 0 -> check 0 and non-zero rem)
+    assert compute_aba_check_digit("02100002")? == 1u8
+    assert compute_aba_check_digit("01100001")? == 5u8
+    assert compute_aba_check_digit("12100035")? == 8u8
+    assert compute_aba_check_digit("01000000")? == 3u8
+    assert compute_aba_check_digit("01000001")? == 6u8
+    assert compute_aba_check_digit("02100000")? == 5u8
+    assert compute_aba_check_digit("01000010")? == 0u8 // 3*(0+0+1)+7*(1+0+0)+0 = 10 -> rem 0 -> check 0
+    assert (try compute_aba_check_digit("00000000")) == .Err(Error.InvalidAbaRouting)
+    assert (try compute_aba_check_digit("13000000")) == .Err(Error.InvalidAbaRouting)
+    assert (try compute_aba_check_digit("0210000")) == .Err(Error.InvalidAbaRouting)
+    assert (try compute_aba_check_digit("0210000X")) == .Err(Error.InvalidAbaRouting)
+}
+
+test "US account numbers and FedNow vs RTP scheme caps and profiles" {
+    validate_us_account_number("1")?
+    validate_us_account_number("AbC0123456789xyz9")? // 17 chars
+    assert (try validate_us_account_number("")) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_us_account_number("123456789012345678")) == .Err(Error.InvalidAccountNumber) // 18 chars
+    assert (try validate_us_account_number("0")) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_us_account_number("000000000")) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_us_account_number("1234-5678")) == .Err(Error.InvalidAccountNumber)
+
+    // FedNow exact $500,000.00 cap vs $500,000.01 rejection; RTP accepts $500,000.01 up to $1,000,000.00
+    assert us_scheme_max_minor(UsInstantScheme.FedNow) == 50_000_000
+    assert us_scheme_max_minor(UsInstantScheme.Rtp) == 100_000_000
+
+    let fn_ok: Pacs008RailProfile = validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "USD",
+        amount_minor: FEDNOW_DEFAULT_MAX_MINOR,
+        debtor_id: "021000021/10002000",
+        creditor_id: "121000358/ACCT99",
+        end_to_end_id: "FDW-2026-0001",
+        remittance_info: "FedNow max cap check",
+    })?
+    assert fn_ok.clearing_system_code == "FDW"
+    assert fn_ok.local_instrument == "FDW"
+
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "USD",
+        amount_minor: FEDNOW_DEFAULT_MAX_MINOR + 1,
+        debtor_id: "021000021/10002000",
+        creditor_id: "121000358/ACCT99",
+        end_to_end_id: "FDW-OVER",
+        remittance_info: "",
+    })) == .Err(Error.AmountExceedsLimit)
+
+    let rtp_ok: Pacs008RailProfile = validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsRtp,
+        currency: "USD",
+        amount_minor: RTP_DEFAULT_MAX_MINOR,
+        debtor_id: "021000021/10002000",
+        creditor_id: "211370545/ACCT99",
+        end_to_end_id: "RTP-2026-0001",
+        remittance_info: "RTP max cap check",
+    })?
+    assert rtp_ok.clearing_system_code == "RTP"
+    assert rtp_ok.local_instrument == "RTP"
+
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsRtp,
+        currency: "USD",
+        amount_minor: RTP_DEFAULT_MAX_MINOR + 1,
+        debtor_id: "021000021/10002000",
+        creditor_id: "211370545/ACCT99",
+        end_to_end_id: "RTP-OVER",
+        remittance_info: "",
+    })) == .Err(Error.AmountExceedsLimit)
+
+    // Custom caps & mismatches
+    let custom_fn: UsInstantProfile = UsInstantProfile.with_cap(UsInstantScheme.FedNow, 1_000_000)?
+    assert custom_fn.max_amount_minor == 1_000_000
+    assert (try UsInstantProfile.with_cap(UsInstantScheme.FedNow, 0)) == .Err(Error.InvalidAmount)
+    assert (try UsInstantProfile.with_cap(UsInstantScheme.FedNow, FEDNOW_DEFAULT_MAX_MINOR + 1)) == .Err(Error.AmountExceedsLimit)
+    assert (try UsInstantProfile.with_cap(UsInstantScheme.Rtp, RTP_DEFAULT_MAX_MINOR + 1)) == .Err(Error.AmountExceedsLimit)
+    assert (try validate_us_instant_payment(custom_fn, PaymentInstruction {
+        rail: Rail.UsRtp,
+        currency: "USD",
+        amount_minor: 100,
+        debtor_id: "021000021/10002000",
+        creditor_id: "121000358/ACCT99",
+        end_to_end_id: "MISMATCH",
+        remittance_info: "",
+    })) == .Err(Error.InvalidRail)
+    assert (try validate_us_instant_payment(custom_fn, PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "EUR",
+        amount_minor: 100,
+        debtor_id: "021000021/10002000",
+        creditor_id: "121000358/ACCT99",
+        end_to_end_id: "BADCCY",
+        remittance_info: "",
+    })) == .Err(Error.InvalidCurrency)
+}
+
+// =============================================================================
+// 3. European Union — SEPA Instant (37 SEPA IBAN Countries, Mod-97-10, BIC, SCT Inst)
+// =============================================================================
+
+test "EU SEPA IBAN 37-country length registry, BBAN structures, Mod-97-10, and check digits" {
+    // Verify EVERY single one of the 37 registered SEPA country lengths + dynamic check-digit roundtrip
+    let codes: [str; 37] = [
+        "NO", "BE", "DK", "FI", "NL", "SI", "AT", "EE", "LT", "LU",
+        "CH", "HR", "LI", "LV", "BG", "DE", "GB", "IE", "VA", "GI",
+        "AD", "CZ", "ES", "RO", "SE", "SK", "PT", "IS", "FR", "GR",
+        "IT", "MC", "SM", "CY", "HU", "PL", "MT",
+    ]
+    let lens: [u64; 37] = [
+        15, 16, 18, 18, 18, 19, 20, 20, 20, 20,
+        21, 21, 21, 21, 22, 22, 22, 22, 22, 23,
+        24, 24, 24, 24, 24, 24, 25, 26, 27, 27,
+        27, 27, 27, 28, 28, 28, 31,
+    ]
+    for i in 0..37 {
+        let cc: str = codes[i]
+        let expected: u64 = lens[i]
+        assert sepa_iban_length(cc)? == expected
+
+        // Build a structurally valid BBAN for this jurisdiction and roundtrip check digits
+        let bban_len: u64 = expected - 4
+        let bb: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bban_len)
+        if cc == "GB" || cc == "IE" || cc == "NL" {
+            bb.push_bytes("ABCD")
+            for _ in 4..bban_len { bb.push_byte('1') }
+        } else if cc == "IT" || cc == "SM" {
+            bb.push_byte('X')
+            for _ in 1..bban_len { bb.push_byte('2') }
+        } else {
+            for _ in 0..bban_len { bb.push_byte('3') }
+        }
+        let bban: str = bb.to_str() ?? ""
+        let chk: str = compute_iban_check_digits(cc, bban)?
+        let full_iban: str = "${cc}${chk}${bban}"
+        validate_iban(full_iban)?
+    }
+
+    // Unknown / non-SEPA country rejected
+    assert (try sepa_iban_length("US")) == .Err(Error.InvalidIban)
+    assert (try sepa_iban_length("XX")) == .Err(Error.InvalidIban)
+
+    // Real official IBAN golden vectors across DE, GB, FR, NL, ES, IE, IT, BE, AT, PT, FI, LU, GR, CH, NO, MT, MC, SM, LI
+    let official: Vec<str> = [
+        "DE89370400440532013000",
+        "GB29NWBK60161331926819",
+        "FR7630006000011234567890189",
+        "NL91ABNA0417164300",
+        "ES9121000418450200051332",
+        "IE29AIBK93115212345678",
+        "IT60X0542811101000000123456",
+        "BE68539007547034",
+        "AT611904300234573201",
+        "PT50000201231234567890154",
+        "FI2112345600000785",
+        "LU280019400644750000",
+        "GR1601101250000000012300695",
+        "CH9300762011623852957",
+        "NO9386011117947",
+        "MT84MALT011000012345MTLCAST001S",
+        "MC5811222000010123456789030",
+        "SM86U0322509800000000270100",
+        "LI21088100002324013AA",
+    ]
+    for ib in official {
+        validate_iban(ib)?
+        assert compute_iban_check_digits(ib[0..2].clone(), ib[4..ib.len()].clone())? == ib[2..4]
+    }
+
+    // Normalization strips spaces and uppercases ASCII letters
+    assert normalize_iban("de89 3704 0044 0532 0130 00")? == "DE89370400440532013000"
+    assert normalize_iban("gb29 nwbk 6016 1331 9268 19")? == "GB29NWBK60161331926819"
+    let raw64: str = "DE89370400440532013000                                          "
+    assert raw64.len() == 64
+    assert normalize_iban(raw64)? == "DE89370400440532013000"
+    assert (try normalize_iban("${raw64} ")) == .Err(Error.InvalidIban)
+    assert (try normalize_iban("")) == .Err(Error.InvalidIban)
+    assert (try normalize_iban("DE89-3704-0044-0532-0130-00")) == .Err(Error.InvalidIban)
+
+    // Invalid check digits: 00, 01, 99 (including mod-97==1 adversarial BE01/BE99!), and wrong mod-97
+    assert (try validate_iban("DE00370400440532013000")) == .Err(Error.InvalidIban)
+    assert (try validate_iban("DE01370400440532013000")) == .Err(Error.InvalidIban)
+    assert (try validate_iban("DE99370400440532013000")) == .Err(Error.InvalidIban)
+    assert (try validate_iban("BE01000000000081")) == .Err(Error.InvalidIban)
+    assert (try validate_iban("BE99000000000063")) == .Err(Error.InvalidIban)
+    assert (try validate_iban("DE88370400440532013000")) == .Err(Error.InvalidIban)
+    // Exact check digit 02 and 98 boundaries
+    assert compute_iban_check_digits("BE", "000000000063")? == "02"
+    validate_iban("BE02000000000063")?
+    assert compute_iban_check_digits("BE", "000000000081")? == "98"
+    validate_iban("BE98000000000081")?
+
+    // Wrong length (including empty, 1-char, and 21-char DE whose mod-97==1!), lowercase, bad header, and non-digit check chars
+    assert (try validate_iban("")) == .Err(Error.InvalidIban)
+    assert (try validate_iban("D")) == .Err(Error.InvalidIban)
+    assert (try validate_iban("NO938601111794")) == .Err(Error.InvalidIban) // 14 < 15
+    assert (try validate_iban("MT84MALT011000012345MTLCAST001S0")) == .Err(Error.InvalidIban) // 32 > 31
+    assert (try validate_iban("DE5137040044053201300")) == .Err(Error.InvalidIban) // 21 != 22 even though mod97 == 1
+    assert (try validate_iban("de89370400440532013000")) == .Err(Error.InvalidIban)
+    assert (try validate_iban("D189370400440532013000")) == .Err(Error.InvalidIban)
+    assert (try validate_iban("DE0A370400440532013074")) == .Err(Error.InvalidIban) // non-digit b[3], mod97 == 1
+    assert (try validate_iban("DE/5370400440532013000")) == .Err(Error.InvalidIban) // non-digit b[2] (< '0')
+    assert (try validate_iban("DEA0370400440532013009")) == .Err(Error.InvalidIban) // non-digit b[2], mod97 == 1
+
+    // Every numeric-BBAN SEPA country must reject a letter 'A' in its BBAN
+    let num_ccs: [str; 18] = [
+        "DE", "AT", "BE", "CZ", "DK", "EE", "ES", "FI", "HR",
+        "HU", "LT", "NO", "PL", "PT", "SE", "SI", "SK", "VA",
+    ]
+    for i in 0..18 {
+        let cc: str = num_ccs[i]
+        let bban_len: u64 = sepa_iban_length(cc)? - 4
+        let bad_bb: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bban_len)
+        for _ in 0..(bban_len - 1) { bad_bb.push_byte('1') }
+        bad_bb.push_byte('A')
+        let bad_bb_str: str = bad_bb.to_str() ?? ""
+        assert (try compute_iban_check_digits(cc, bad_bb_str)) == .Err(Error.InvalidIban)
+    }
+
+    // BBAN rule rejections per national family
+    assert (try compute_iban_check_digits("DE", "37040044053201300A")) == .Err(Error.InvalidIban) // DE numeric
+    assert (try compute_iban_check_digits("GB", "NW1K60161331926819")) == .Err(Error.InvalidIban) // GB 4 alpha
+    assert (try compute_iban_check_digits("GB", "NWBK6016133192681A")) == .Err(Error.InvalidIban) // GB digits tail
+    assert (try compute_iban_check_digits("IE", "AI1K93115212345678")) == .Err(Error.InvalidIban)
+    assert (try compute_iban_check_digits("NL", "ABNA041716430A")) == .Err(Error.InvalidIban)
+    assert (try compute_iban_check_digits("FR", "300060000A1234567890189")) == .Err(Error.InvalidIban) // FR 10 digits
+    assert (try compute_iban_check_digits("FR", "30006000011234567890-89")) == .Err(Error.InvalidIban) // FR 11 alnum
+    assert (try compute_iban_check_digits("FR", "3000600001123456789018A")) == .Err(Error.InvalidIban) // FR 2 check digits
+    assert (try compute_iban_check_digits("IT", "00542811101000000123456")) == .Err(Error.InvalidIban) // IT CIN alpha
+    assert (try compute_iban_check_digits("IT", "X054281110A000000123456")) == .Err(Error.InvalidIban) // IT 10 digits
+    assert (try compute_iban_check_digits("IT", "X054281110100000012345-")) == .Err(Error.InvalidIban) // IT 12 alnum
+    assert (try compute_iban_check_digits("CH", "0076A011623852957")) == .Err(Error.InvalidIban) // CH 5 digits
+    assert (try compute_iban_check_digits("CH", "0076201162385295-")) == .Err(Error.InvalidIban) // CH 12 alnum
+    assert (try compute_iban_check_digits("LU", "001940064475000-")) == .Err(Error.InvalidIban) // General alnum
+    assert (try compute_iban_check_digits("DE", "37040044053201300")) == .Err(Error.InvalidIban) // Wrong BBAN len
+}
+
+test "EU BIC/SWIFT validation and SEPA Instant (SCT Inst) scheme profiles" {
+    validate_bic("COBADEFF")?
+    validate_bic("COBADEZZ")?
+    validate_bic("COBADEFFXXX")?
+    validate_bic("ABNANL2A")?
+    validate_bic("BNPAFRPP001")?
+    assert normalize_bic("cobadeff")? == "COBADEFF"
+    assert normalize_bic("bnpafrpp001")? == "BNPAFRPP001"
+    assert bic_to_bic11("cobadeff")? == "COBADEFFXXX"
+    assert bic_to_bic11("BNPAFRPP001")? == "BNPAFRPP001"
+
+    assert (try validate_bic("COBADEF")) == .Err(Error.InvalidBic)
+    assert (try validate_bic("COBADEFFX")) == .Err(Error.InvalidBic)
+    assert (try validate_bic("COBADEFFXXXX")) == .Err(Error.InvalidBic)
+    assert (try validate_bic("C0BADEFF")) == .Err(Error.InvalidBic) // digit in bank alpha
+    assert (try validate_bic("COBAD1FF")) == .Err(Error.InvalidBic) // digit in country alpha
+    assert (try validate_bic("COBADE-F")) == .Err(Error.InvalidBic) // non-alnum in location
+    assert (try validate_bic("COBADEFFXX-")) == .Err(Error.InvalidBic) // non-alnum in branch
+    assert (try normalize_bic("SHORT")) == .Err(Error.InvalidBic)
+
+    // SCT Inst standard €100,000.00 cap vs EPC 2025 cap
+    let sepa_ok: Pacs008RailProfile = validate_payment_instruction(PaymentInstruction {
+        rail: Rail.EuSepaInst,
+        currency: "EUR",
+        amount_minor: SEPA_INST_STANDARD_MAX_MINOR,
+        debtor_id: "DE89 3704 0044 0532 0130 00",
+        creditor_id: "FR76 3000 6000 0112 3456 7890 189",
+        end_to_end_id: "SEPA-E2E-1",
+        remittance_info: "Invoice 42",
+    })?
+    assert sepa_ok.clearing_system_code == "SEPA"
+    assert sepa_ok.local_instrument == "INST"
+    assert sepa_ok.debtor_id == "DE89370400440532013000"
+    assert sepa_ok.creditor_id == "FR7630006000011234567890189"
+
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.EuSepaInst,
+        currency: "EUR",
+        amount_minor: SEPA_INST_STANDARD_MAX_MINOR + 1,
+        debtor_id: "DE89370400440532013000",
+        creditor_id: "FR7630006000011234567890189",
+        end_to_end_id: "SEPA-OVER",
+        remittance_info: "",
+    })) == .Err(Error.AmountExceedsLimit)
+
+    let epc25: SepaInstProfile = SepaInstProfile.epc2025()
+    let big_sepa: Pacs008RailProfile = validate_sepa_inst_payment(epc25, PaymentInstruction {
+        rail: Rail.EuSepaInst,
+        currency: "EUR",
+        amount_minor: 25_000_000,
+        debtor_id: "DE89370400440532013000",
+        creditor_id: "NL91ABNA0417164300",
+        end_to_end_id: "EPC25-001",
+        remittance_info: "High-value EPC 2025 SCT Inst",
+    })?
+    assert big_sepa.amount_minor == 25_000_000
+
+    let custom_sepa: SepaInstProfile = SepaInstProfile.with_cap(5_000_000)?
+    assert custom_sepa.max_amount_minor == 5_000_000
+    assert (try SepaInstProfile.with_cap(0)) == .Err(Error.InvalidAmount)
+    assert (try SepaInstProfile.with_cap(SEPA_INST_EPC2025_MAX_MINOR + 1)) == .Err(Error.AmountExceedsLimit)
+    assert (try validate_sepa_inst_payment(custom_sepa, PaymentInstruction {
+        rail: Rail.UkFps,
+        currency: "EUR",
+        amount_minor: 100,
+        debtor_id: "DE89370400440532013000",
+        creditor_id: "NL91ABNA0417164300",
+        end_to_end_id: "E2E",
+        remittance_info: "",
+    })) == .Err(Error.InvalidRail)
+    assert (try validate_sepa_inst_payment(custom_sepa, PaymentInstruction {
+        rail: Rail.EuSepaInst,
+        currency: "GBP",
+        amount_minor: 100,
+        debtor_id: "DE89370400440532013000",
+        creditor_id: "NL91ABNA0417164300",
+        end_to_end_id: "E2E",
+        remittance_info: "",
+    })) == .Err(Error.InvalidCurrency)
+}
+
+// =============================================================================
+// 4. United Kingdom — Faster Payments Service (Sort Code, Account, Vocalink Modulus, FPS)
+// =============================================================================
+
+test "UK sort code and account number validation and zero-left-padding normalization" {
+    assert normalize_uk_sort_code("089999")? == "08-99-99"
+    assert normalize_uk_sort_code("08-99-99")? == "08-99-99"
+    assert normalize_uk_sort_code("00-00-01")? == "00-00-01"
+    validate_uk_sort_code("49-92-73")?
+    validate_uk_sort_code("499273")?
+
+    assert (try normalize_uk_sort_code("000000")) == .Err(Error.InvalidSortCode)
+    assert (try normalize_uk_sort_code("00-00-00")) == .Err(Error.InvalidSortCode)
+    assert (try normalize_uk_sort_code("08999")) == .Err(Error.InvalidSortCode)
+    assert (try normalize_uk_sort_code("0899999")) == .Err(Error.InvalidSortCode)
+    assert (try normalize_uk_sort_code("08 99 99")) == .Err(Error.InvalidSortCode)
+    assert (try normalize_uk_sort_code("08-99 99")) == .Err(Error.InvalidSortCode)
+    assert (try normalize_uk_sort_code("08999a")) == .Err(Error.InvalidSortCode)
+    assert (try normalize_uk_sort_code("08-99-9a")) == .Err(Error.InvalidSortCode)
+    assert (try validate_uk_sort_code("00-00-00")) == .Err(Error.InvalidSortCode)
+
+    // Strict 8-digit account validation
+    validate_uk_account_number("66374958")?
+    validate_uk_account_number("00000001")?
+    assert (try validate_uk_account_number("00000000")) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_uk_account_number("6374958")) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_uk_account_number("663749580")) == .Err(Error.InvalidAccountNumber)
+    assert (try validate_uk_account_number("6637495A")) == .Err(Error.InvalidAccountNumber)
+
+    // 6/7/8-digit zero-left-pad helper
+    assert normalize_uk_account_number("123456")? == "00123456"
+    assert normalize_uk_account_number("1234567")? == "01234567"
+    assert normalize_uk_account_number("12345678")? == "12345678"
+    assert (try normalize_uk_account_number("12345")) == .Err(Error.InvalidAccountNumber)
+    assert (try normalize_uk_account_number("123456789")) == .Err(Error.InvalidAccountNumber)
+    assert (try normalize_uk_account_number("000000")) == .Err(Error.InvalidAccountNumber)
+    assert (try normalize_uk_account_number("12345A")) == .Err(Error.InvalidAccountNumber)
+}
+
+test "UK Vocalink Mod10, Mod11, and DblAl modulus checking golden vectors and rule chains" {
+    let r_mod10: ModulusRule = ModulusRule.standard_mod10()
+    let r_mod11: ModulusRule = ModulusRule.standard_mod11()
+    let r_dblal: ModulusRule = ModulusRule.standard_dblal()
+
+    // Official Vocalink Mod10 test vector: 08-99-99 / 66374958 -> sum 180 % 10 == 0
+    assert check_uk_modulus("08-99-99", "66374958", r_mod10)? == true
+    assert check_uk_modulus("089999", "66374958", r_mod10)? == true
+    assert check_uk_modulus("08-99-99", "66374959", r_mod10)? == false
+
+    // Official Vocalink Mod11 test vector: 10-79-99 / 88837491 -> sum 242 % 11 == 0
+    assert check_uk_modulus("10-79-99", "88837491", r_mod11)? == true
+    assert check_uk_modulus("10-79-99", "88837492", r_mod11)? == false
+
+    // Official Vocalink DblAl test vector: 49-92-73 / 12345678 -> digit-sum 70 % 10 == 0
+    assert check_uk_modulus("49-92-73", "12345678", r_dblal)? == true
+    assert check_uk_modulus("49-92-73", "12345679", r_dblal)? == false
+    // Perturb sort-code digit to confirm sort-code weights [0..6] are active in DblAl!
+    assert check_uk_modulus("59-92-73", "12345678", r_dblal)? == false
+
+    // Custom Vocalink weight rule testing sort-code positions in Mod11
+    let custom_rule: ModulusRule = ModulusRule {
+        algorithm: ModulusAlgorithm.Mod11,
+        weights: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8],
+    }
+    // 10-00-00 + 00000010 => 1*1 + 0 = 1 (fail); 10-00-00 + 00000000 invalid acct; 21-00-00 + 00000007 => 2*1+1*2+7 = 11 (pass)
+    assert check_uk_modulus("21-00-00", "00000007", custom_rule)? == true
+    assert check_uk_modulus("21-00-00", "00000008", custom_rule)? == false
+
+    // Multi-rule chain: empty rejected; all-pass -> true; one-fail -> false
+    assert (try check_uk_modulus_chain("08-99-99", "66374958", [])) == .Err(Error.InvalidModulusRule)
+    assert check_uk_modulus_chain("08-99-99", "66374958", [r_mod10])? == true
+    assert check_uk_modulus_chain("08-99-99", "66374958", [r_mod10, r_mod11])? == false
+
+    // Invalid sort code / account fail before modulus check
+    assert (try check_uk_modulus("00-00-00", "66374958", r_mod10)) == .Err(Error.InvalidSortCode)
+    assert (try check_uk_modulus("08-99-99", "00000000", r_mod10)) == .Err(Error.InvalidAccountNumber)
+}
+
+test "UK FPS scheme profile, £1M cap, and 18-char reference charset validation" {
+    validate_fps_reference("")?
+    validate_fps_reference("INV/2026-04:A(1)+")? // 17 chars covering allowed punctuation
+    validate_fps_reference("A?B)C.D,E'F 123456")? // exact 18 chars
+    assert (try validate_fps_reference("1234567890123456789")) == .Err(Error.InvalidReference) // 19 > 18
+    assert (try validate_fps_reference(" LEADING")) == .Err(Error.InvalidReference)
+    assert (try validate_fps_reference("TRAILING ")) == .Err(Error.InvalidReference)
+    assert (try validate_fps_reference("BAD<XML>")) == .Err(Error.InvalidReference)
+    assert (try validate_fps_reference("BAD&CHAR")) == .Err(Error.InvalidReference)
+
+    let fps_ok: Pacs008RailProfile = validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UkFps,
+        currency: "GBP",
+        amount_minor: FPS_MAX_MINOR,
+        debtor_id: "089999/123456",
+        creditor_id: "10-79-99/88837491",
+        end_to_end_id: "FPS-E2E-2026",
+        remittance_info: "RENT APR 2026",
+    })?
+    assert fps_ok.clearing_system_code == "FPS"
+    assert fps_ok.local_instrument == "FPS"
+    assert fps_ok.debtor_id == "08-99-99/00123456"
+    assert fps_ok.creditor_id == "10-79-99/88837491"
+
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UkFps,
+        currency: "GBP",
+        amount_minor: FPS_MAX_MINOR + 1,
+        debtor_id: "089999/66374958",
+        creditor_id: "10-79-99/88837491",
+        end_to_end_id: "FPS-OVER",
+        remittance_info: "REF",
+    })) == .Err(Error.AmountExceedsLimit)
+
+    let custom_fps: UkFpsProfile = UkFpsProfile.with_cap(25_000_00)?
+    assert custom_fps.max_amount_minor == 2_500_000
+    assert (try UkFpsProfile.with_cap(0)) == .Err(Error.InvalidAmount)
+    assert (try UkFpsProfile.with_cap(FPS_MAX_MINOR + 1)) == .Err(Error.AmountExceedsLimit)
+    assert (try validate_uk_fps_payment(custom_fps, PaymentInstruction {
+        rail: Rail.AuNpp,
+        currency: "GBP",
+        amount_minor: 100,
+        debtor_id: "089999/66374958",
+        creditor_id: "10-79-99/88837491",
+        end_to_end_id: "E2E",
+        remittance_info: "REF",
+    })) == .Err(Error.InvalidRail)
+    assert (try validate_uk_fps_payment(custom_fps, PaymentInstruction {
+        rail: Rail.UkFps,
+        currency: "USD",
+        amount_minor: 100,
+        debtor_id: "089999/66374958",
+        creditor_id: "10-79-99/88837491",
+        end_to_end_id: "E2E",
+        remittance_info: "REF",
+    })) == .Err(Error.InvalidCurrency)
+}
+
+// =============================================================================
+// 5. Unified Rail Metadata, ISO Reference Boundaries & Cross-Rail Validation
+// =============================================================================
+
+test "Rail metadata helpers and ISO EndToEndId / RemittanceInfo exact boundaries" {
+    assert clearing_system_code(Rail.AuNpp) == "NPP"
+    assert clearing_system_code(Rail.UsFedNow) == "FDW"
+    assert clearing_system_code(Rail.UsRtp) == "RTP"
+    assert clearing_system_code(Rail.EuSepaInst) == "SEPA"
+    assert clearing_system_code(Rail.UkFps) == "FPS"
+
+    assert local_instrument(Rail.AuNpp) == "OSKO"
+    assert local_instrument(Rail.UsFedNow) == "FDW"
+    assert local_instrument(Rail.UsRtp) == "RTP"
+    assert local_instrument(Rail.EuSepaInst) == "INST"
+    assert local_instrument(Rail.UkFps) == "FPS"
+
+    assert rail_currency(Rail.AuNpp) == "AUD"
+    assert rail_currency(Rail.UsFedNow) == "USD"
+    assert rail_currency(Rail.UsRtp) == "USD"
+    assert rail_currency(Rail.EuSepaInst) == "EUR"
+    assert rail_currency(Rail.UkFps) == "GBP"
+
+    // EndToEndId: empty, 35 ok (with internal space 0x20 and tilde 0x7E!), 36 fail, leading/trailing space fail, control char fail
+    let id35: str = "12345678901234567890123456789012 ~5"
+    assert id35.len() == 35
+    let ok_e2e: Pacs008RailProfile = validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "USD",
+        amount_minor: 1,
+        debtor_id: "021000021/1",
+        creditor_id: "121000358/2",
+        end_to_end_id: id35.clone(),
+        remittance_info: "! ~",
+    })?
+    assert ok_e2e.end_to_end_id == id35
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "USD",
+        amount_minor: 1,
+        debtor_id: "021000021/1",
+        creditor_id: "121000358/2",
+        end_to_end_id: "",
+        remittance_info: "",
+    })) == .Err(Error.InvalidReference)
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "USD",
+        amount_minor: 1,
+        debtor_id: "021000021/1",
+        creditor_id: "121000358/2",
+        end_to_end_id: "${id35}6",
+        remittance_info: "",
+    })) == .Err(Error.InvalidReference)
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "USD",
+        amount_minor: 1,
+        debtor_id: "021000021/1",
+        creditor_id: "121000358/2",
+        end_to_end_id: " ABC",
+        remittance_info: "",
+    })) == .Err(Error.InvalidReference)
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "USD",
+        amount_minor: 1,
+        debtor_id: "021000021/1",
+        creditor_id: "121000358/2",
+        end_to_end_id: "ABC ",
+        remittance_info: "",
+    })) == .Err(Error.InvalidReference)
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "USD",
+        amount_minor: 1,
+        debtor_id: "021000021/1",
+        creditor_id: "121000358/2",
+        end_to_end_id: "ABC\n",
+        remittance_info: "",
+    })) == .Err(Error.InvalidReference)
+
+    // RemittanceInfo: leading/trailing space and control chars rejected
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "USD",
+        amount_minor: 1,
+        debtor_id: "021000021/1",
+        creditor_id: "121000358/2",
+        end_to_end_id: "E2E-1",
+        remittance_info: " lead",
+    })) == .Err(Error.InvalidReference)
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "USD",
+        amount_minor: 1,
+        debtor_id: "021000021/1",
+        creditor_id: "121000358/2",
+        end_to_end_id: "E2E-1",
+        remittance_info: "trail ",
+    })) == .Err(Error.InvalidReference)
+    assert (try validate_payment_instruction(PaymentInstruction {
+        rail: Rail.UsFedNow,
+        currency: "USD",
+        amount_minor: 1,
+        debtor_id: "021000021/1",
+        creditor_id: "121000358/2",
+        end_to_end_id: "E2E-1",
+        remittance_info: "bad\tchar",
+    })) == .Err(Error.InvalidReference)
+}
+
+// =============================================================================
+// 6. Seeded Fuzz Test (VM Timed Fuzzing + Structured & Adversarial Generators)
+// =============================================================================
+
+test "fuzz all four domestic rails: structured roundtrips, single-digit mutation detection, and arbitrary ASCII safety" (seed: u64, mut t: std.Tape) {
+    let districts: [u64; 10] = [0, 1, 12, 21, 32, 61, 72, 80, 2, 11]
+
+    for _ in 0..8 {
+        // 1. Generate valid ABA routing + verify single-digit corruption is always rejected
+        let dist: u64 = districts[t.pick(10)]
+        let p8_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8)
+        p8_buf.push_byte('0' + (dist / 10).to_u8())
+        p8_buf.push_byte('0' + (dist % 10).to_u8())
+        for _ in 0..5 {
+            p8_buf.push_byte('0' + t.pick(10).to_u8())
+        }
+        // Guarantee non-zero 8-digit prefix when dist == 0
+        p8_buf.push_byte('1' + t.pick(9).to_u8())
+        let p8: str = p8_buf.to_str() ?? ""
+        let chk: u8 = compute_aba_check_digit(p8)?
+        let rtn_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(9)
+        rtn_buf.push_bytes(p8)
+        rtn_buf.push_byte('0' + chk)
+        let rtn: str = rtn_buf.to_str() ?? ""
+        validate_aba_routing(rtn)?
+
+        let bad_chk: u8 = (chk + 1u8 + t.pick(9).to_u8()) % 10u8
+        let bad_rtn_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(9)
+        bad_rtn_buf.push_bytes(p8)
+        bad_rtn_buf.push_byte('0' + bad_chk)
+        let bad_rtn: str = bad_rtn_buf.to_str() ?? ""
+        assert (try validate_aba_routing(bad_rtn)) == .Err(Error.InvalidAbaRouting)
+
+        // 2. Generate valid DE IBAN (18 numeric BBAN) -> check digits -> validate -> normalize idempotence
+        let bban_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(18)
+        for _ in 0..18 {
+            bban_buf.push_byte('0' + t.pick(10).to_u8())
+        }
+        let de_bban: str = bban_buf.to_str() ?? ""
+        let iban_chk: str = compute_iban_check_digits("DE", de_bban)?
+        let iban: str = "DE${iban_chk}${de_bban}"
+        validate_iban(iban)?
+        assert normalize_iban(iban)? == iban
+
+        // 3. Generate valid AU BSB & phone PayID -> verify idempotent normalization
+        let b1: u64 = 1 + t.pick(99)
+        let bsb_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(6)
+        bsb_buf.push_byte('0' + (b1 / 10).to_u8())
+        bsb_buf.push_byte('0' + (b1 % 10).to_u8())
+        for _ in 0..4 {
+            bsb_buf.push_byte('0' + t.pick(10).to_u8())
+        }
+        let raw_bsb: str = bsb_buf.to_str() ?? ""
+        let norm_bsb: str = normalize_bsb(raw_bsb)?
+        assert normalize_bsb(norm_bsb)? == norm_bsb
+
+        let ph_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(12)
+        ph_buf.push_bytes("+614")
+        for _ in 0..8 {
+            ph_buf.push_byte('0' + t.pick(10).to_u8())
+        }
+        let raw_ph: str = ph_buf.to_str() ?? ""
+        let norm_ph: str = normalize_payid(PayIdType.Phone, raw_ph)?
+        assert normalize_payid(PayIdType.Phone, norm_ph)? == norm_ph
+
+        // 4. Arbitrary ASCII input into all validators/normalizers: never trap or panic
+        let rand_len: u64 = t.pick(40)
+        let rand_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(rand_len)
+        for _ in 0..rand_len {
+            rand_buf.push_byte(t.pick(128).to_u8())
+        }
+        let s: str = rand_buf.to_str() ?? ""
+        let _ = try normalize_bsb(s)
+        let _ = try validate_au_account_number(s)
+        let _ = try normalize_abn(s)
+        let _ = try normalize_payid(PayIdType.Email, s)
+        let _ = try normalize_payid(PayIdType.Phone, s)
+        let _ = try normalize_payid(PayIdType.OrgId, s)
+        let _ = try validate_aba_routing(s)
+        let _ = try validate_us_account_number(s)
+        let _ = try normalize_iban(s)
+        let _ = try normalize_bic(s)
+        let _ = try normalize_uk_sort_code(s)
+        let _ = try normalize_uk_account_number(s)
+        let _ = try validate_fps_reference(s)
+    }
+    assert seed < std.u64.MAX
+}

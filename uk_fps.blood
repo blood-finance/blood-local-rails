@@ -1,0 +1,301 @@
+namespace blood_local_rails
+
+/// UK Faster Payments Service (`FPS`) single-payment cap (`£1,000,000.00` GBP in pence).
+pub const FPS_MAX_MINOR: u64 = 100_000_000
+
+/// Maximum UK Faster Payments payment reference length (18 characters).
+pub const FPS_MAX_REFERENCE_LEN: u64 = 18
+
+/// Vocalink UK bank account modulus-checking algorithm.
+@derive(Copy, Eq, Hash, Show)
+pub enum ModulusAlgorithm {
+    Mod10
+    Mod11
+    DblAl
+}
+
+/// Explicit Vocalink modulus-checking weight rule applied across the 14-digit
+/// `sort_code[0..6] + account[0..8]` vector (`u, v, w, x, y, z, a, b, c, d, e, f, g, h`).
+@derive(Copy, Eq, Hash, Show)
+pub struct ModulusRule {
+    pub algorithm: ModulusAlgorithm
+    pub weights: [u8; 14]
+}
+
+/// Built-in standard Vocalink `Mod10` weight rule (`[0,0,0,0,0,0, 7,1,3,7,1,3,7,1]`).
+pub fn ModulusRule.standard_mod10() -> ModulusRule {
+    ModulusRule {
+        algorithm: ModulusAlgorithm.Mod10,
+        weights: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 7u8, 1u8, 3u8, 7u8, 1u8, 3u8, 7u8, 1u8],
+    }
+}
+
+/// Built-in standard Vocalink `Mod11` weight rule (`[0,0,0,0,0,0, 8,7,6,5,4,3,2,1]`).
+pub fn ModulusRule.standard_mod11() -> ModulusRule {
+    ModulusRule {
+        algorithm: ModulusAlgorithm.Mod11,
+        weights: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 8u8, 7u8, 6u8, 5u8, 4u8, 3u8, 2u8, 1u8],
+    }
+}
+
+/// Built-in standard Vocalink `DblAl` (double alternate) weight rule (`[2,1,2,1,2,1, 2,1,2,1,2,1,2,1]`).
+pub fn ModulusRule.standard_dblal() -> ModulusRule {
+    ModulusRule {
+        algorithm: ModulusAlgorithm.DblAl,
+        weights: [2u8, 1u8, 2u8, 1u8, 2u8, 1u8, 2u8, 1u8, 2u8, 1u8, 2u8, 1u8, 2u8, 1u8],
+    }
+}
+
+/// Configurable UK Faster Payments Service (`FPS`) scheme profile.
+@derive(Copy, Eq, Hash, Show)
+pub struct UkFpsProfile {
+    pub max_amount_minor: u64
+}
+
+/// Standard UK FPS profile (`£1,000,000.00` cap).
+pub fn UkFpsProfile.standard() -> UkFpsProfile {
+    UkFpsProfile {
+        max_amount_minor: FPS_MAX_MINOR,
+    }
+}
+
+/// Constructs a custom UK FPS profile enforcing `1 <= max_amount_minor <= FPS_MAX_MINOR`.
+pub fn UkFpsProfile.with_cap(max_amount_minor: u64) -> UkFpsProfile fails { Error } {
+    validate_amount_within_cap(max_amount_minor, FPS_MAX_MINOR)?
+    UkFpsProfile {
+        max_amount_minor,
+    }
+}
+
+/// Extracts the 6 ASCII digits of a valid UK sort code (`"XX-XX-XX"` or `"XXXXXX"`),
+/// rejecting non-digits, malformed hyphens, and all-zeros (`"00-00-00"`).
+priv fn extract_uk_sort_code_digits(raw: str) -> [u8; 6] fails { Error } {
+    let b: [u8] = raw
+    let n: u64 = b.len()
+    let digits: [u8; 6] = ['0'; 6]
+    if n == 6 {
+        for i in 0..6 {
+            if !is_ascii_digit(b[i]) {
+                fail Error.InvalidSortCode
+            }
+            digits[i] = b[i]
+        }
+    } else if n == 8 && b[2] == '-' && b[5] == '-' {
+        let src: [u64; 6] = [0, 1, 3, 4, 6, 7]
+        for i in 0..6 {
+            let ch: u8 = b[src[i]]
+            if !is_ascii_digit(ch) {
+                fail Error.InvalidSortCode
+            }
+            digits[i] = ch
+        }
+    } else {
+        fail Error.InvalidSortCode
+    }
+    let all_zero: bool = true
+    for i in 0..6 {
+        if digits[i] != '0' {
+            all_zero = false
+        }
+    }
+    if all_zero {
+        fail Error.InvalidSortCode
+    }
+    digits
+}
+
+/// Validates and normalizes a UK sort code (`"XX-XX-XX"` or `"XXXXXX"`) into canonical `"XX-XX-XX"`.
+pub fn normalize_uk_sort_code(raw: str) -> str fails { Error } {
+    let d: [u8; 6] = extract_uk_sort_code_digits(raw)?
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8)
+    out.push_byte(d[0])
+    out.push_byte(d[1])
+    out.push_byte('-')
+    out.push_byte(d[2])
+    out.push_byte(d[3])
+    out.push_byte('-')
+    out.push_byte(d[4])
+    out.push_byte(d[5])
+    out.to_str() ?? fail Error.InvalidSortCode
+}
+
+/// Validates a UK sort code in `"XX-XX-XX"` or `"XXXXXX"` format.
+pub fn validate_uk_sort_code(sort_code: str) fails { Error } {
+    let _ = extract_uk_sort_code_digits(sort_code)?
+}
+
+/// Strictly validates an exact 8-digit UK bank account number, rejecting non-digits and all-zeros.
+pub fn validate_uk_account_number(account: str) fails { Error } {
+    let b: [u8] = account
+    if b.len() != 8 {
+        fail Error.InvalidAccountNumber
+    }
+    for i in 0..8 {
+        if !is_ascii_digit(b[i]) {
+            fail Error.InvalidAccountNumber
+        }
+    }
+    if is_all_zero_bytes(b) {
+        fail Error.InvalidAccountNumber
+    }
+}
+
+/// Normalizes a 6-, 7-, or 8-digit UK bank account number to exact 8 digits by zero-left-padding.
+/// Rejects lengths outside `6..=8`, non-ASCII digits, and all-zero account numbers.
+pub fn normalize_uk_account_number(raw: str) -> str fails { Error } {
+    let b: [u8] = raw
+    let n: u64 = b.len()
+    if n < 6 || n > 8 {
+        fail Error.InvalidAccountNumber
+    }
+    for i in 0..n {
+        if !is_ascii_digit(b[i]) {
+            fail Error.InvalidAccountNumber
+        }
+    }
+    if is_all_zero_bytes(b) {
+        fail Error.InvalidAccountNumber
+    }
+    let pad: u64 = 8 - n
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8)
+    for _ in 0..pad {
+        out.push_byte('0')
+    }
+    out.push_bytes(b)
+    out.to_str() ?? fail Error.InvalidAccountNumber
+}
+
+/// Evaluates a single Vocalink `ModulusRule` (`Mod10`, `Mod11`, or `DblAl`) over the combined
+/// 14-digit `sort_code(6) + account(8)` vector. Returns `true` iff the modulus check passes.
+pub fn check_uk_modulus(sort_code: str, account: str, rule: ModulusRule) -> bool fails { Error } {
+    let sc: [u8; 6] = extract_uk_sort_code_digits(sort_code)?
+    validate_uk_account_number(account)?
+    let ab: [u8] = account
+
+    let combined: [u64; 14] = [0; 14]
+    for i in 0..6 {
+        combined[i] = (sc[i] - '0').to_u64()
+    }
+    for i in 0..8 {
+        combined[i + 6] = (ab[i] - '0').to_u64()
+    }
+
+    match rule.algorithm {
+        ModulusAlgorithm.Mod10 => {
+            let sum: u64 = 0
+            for i in 0..14 {
+                sum += combined[i] * rule.weights[i].to_u64()
+            }
+            sum % 10 == 0
+        }
+        ModulusAlgorithm.Mod11 => {
+            let sum: u64 = 0
+            for i in 0..14 {
+                sum += combined[i] * rule.weights[i].to_u64()
+            }
+            sum % 11 == 0
+        }
+        ModulusAlgorithm.DblAl => {
+            let sum: u64 = 0
+            for i in 0..14 {
+                let prod: u64 = combined[i] * rule.weights[i].to_u64()
+                while prod != 0 {
+                    sum += prod % 10
+                    prod /= 10
+                }
+            }
+            sum % 10 == 0
+        }
+    }
+}
+
+/// Evaluates a non-empty chain of Vocalink `ModulusRule` entries against a UK sort code and
+/// 8-digit account number. Returns `true` iff every rule in `rules` passes.
+pub fn check_uk_modulus_chain(sort_code: str, account: str, rules: Vec<ModulusRule>) -> bool fails { Error } {
+    if rules.len() == 0 {
+        fail Error.InvalidModulusRule
+    }
+    for i in 0..rules.len() {
+        let ok: bool = check_uk_modulus(sort_code, account, rules[i])?
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_fps_reference_char(ch: u8) -> bool {
+    is_ascii_alnum(ch)
+        || ch == ' '
+        || ch == '/'
+        || ch == '-'
+        || ch == '?'
+        || ch == ':'
+        || ch == '('
+        || ch == ')'
+        || ch == '.'
+        || ch == ','
+        || ch == '\''
+        || ch == '+'
+}
+
+/// Validates a UK Faster Payments payment reference: `0..=18` characters in the permitted
+/// FPS ASCII character set (`[A-Za-z0-9 /-?:().,'+]`) with no leading or trailing spaces.
+pub fn validate_fps_reference(reference: str) fails { Error } {
+    let b: [u8] = reference
+    let n: u64 = b.len()
+    if n > FPS_MAX_REFERENCE_LEN {
+        fail Error.InvalidReference
+    }
+    if n != 0 {
+        if b[0] == ' ' || b[n - 1] == ' ' {
+            fail Error.InvalidReference
+        }
+    }
+    for i in 0..n {
+        if !is_fps_reference_char(b[i]) {
+            fail Error.InvalidReference
+        }
+    }
+}
+
+/// Validates and normalizes a UK FPS participant identifier (`"SORTCODE/ACCOUNT"`), returning
+/// canonical `"XX-XX-XX/NNNNNNNN"` (zero-left-padding 6/7-digit accounts to 8 digits).
+pub fn normalize_uk_participant_id(raw: str) -> str fails { Error } {
+    let (sc, acct) = split_slash_pair(raw)?
+    let norm_sc: str = normalize_uk_sort_code(sc)?
+    let norm_acct: str = normalize_uk_account_number(acct)?
+    "${norm_sc}/${norm_acct}"
+}
+
+/// Validates a UK Faster Payments Service (`FPS`) instruction against `profile`, enforcing
+/// `Rail.UkFps`, `GBP`, positive integer pence within cap, normalized sort-code/account
+/// identifiers, `EndToEndId <= 35` chars, and FPS payment reference (`<= 18` permitted ASCII chars).
+pub fn validate_uk_fps_payment(
+    profile: UkFpsProfile,
+    instr: PaymentInstruction,
+) -> Pacs008RailProfile fails { Error } {
+    if instr.rail != Rail.UkFps {
+        fail Error.InvalidRail
+    }
+    if instr.currency != "GBP" {
+        fail Error.InvalidCurrency
+    }
+    validate_amount_within_cap(instr.amount_minor, profile.max_amount_minor)?
+    let norm_debtor: str = normalize_uk_participant_id(instr.debtor_id)?
+    let norm_creditor: str = normalize_uk_participant_id(instr.creditor_id)?
+    validate_iso_identifier(instr.end_to_end_id)?
+    validate_fps_reference(instr.remittance_info)?
+
+    Pacs008RailProfile {
+        rail: Rail.UkFps,
+        clearing_system_code: "FPS",
+        local_instrument: "FPS",
+        currency: "GBP",
+        amount_minor: instr.amount_minor,
+        debtor_id: norm_debtor,
+        creditor_id: norm_creditor,
+        end_to_end_id: instr.end_to_end_id.clone(),
+        remittance_info: instr.remittance_info.clone(),
+    }
+}

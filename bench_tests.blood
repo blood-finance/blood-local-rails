@@ -1,0 +1,112 @@
+namespace blood_local_rails
+
+/// Benchmarks SEPA IBAN normalization, ISO 7064 Mod-97-10 validation, BIC validation,
+/// and full SCT Inst scheme-profile verification across major Eurozone countries.
+pub fn bench_validate_iban_and_sepa(mut b: std.perf.Bencher) -> u64 {
+    let ibans: [str; 4] = [
+        "DE89 3704 0044 0532 0130 00",
+        "FR76 3000 6000 0112 3456 7890 189",
+        "NL91 ABNA 0417 1643 00",
+        "ES91 2100 0418 4502 0005 1332",
+    ]
+    let bics: [str; 4] = [
+        "COBADEFFXXX",
+        "BNPAFRPP",
+        "ABNANL2A",
+        "CAIXESBBXXX",
+    ]
+    let acc: u64 = 0
+    while b.step() {
+        for i in 0..4 {
+            let debtor: str = ibans[i].clone()
+            let creditor: str = ibans[(i + 1) % 4].clone()
+            let bic_res: Result<(), Error> = try validate_bic(bics[i])
+            assert bic_res.is_ok()
+            let prof: Result<Pacs008RailProfile, Error> = try validate_payment_instruction(PaymentInstruction {
+                rail: Rail.EuSepaInst,
+                currency: "EUR",
+                amount_minor: 250_000,
+                debtor_id: debtor,
+                creditor_id: creditor,
+                end_to_end_id: "E2E-SEPA-2026-0001",
+                remittance_info: "Invoice 2026-042",
+            })
+            assert prof.is_ok()
+            if prof is .Ok(p) {
+                acc += p.debtor_id.len()
+            }
+        }
+    }
+    acc.black_box()
+}
+
+/// Benchmarks full end-to-end validation and ISO 20022 `pacs.008` rail-profile construction
+/// across all four regional instant-payment rails (AU NPP/Osko, US FedNow/RTP, EU SEPA Inst, UK FPS).
+pub fn bench_validate_all_four_rails(mut b: std.perf.Bencher) -> u64 {
+    let dblal_rule: ModulusRule = ModulusRule.standard_dblal()
+    let acc: u64 = 0
+    while b.step() {
+        let au: Result<Pacs008RailProfile, Error> = try validate_payment_instruction(PaymentInstruction {
+            rail: Rail.AuNpp,
+            currency: "AUD",
+            amount_minor: 125_000,
+            debtor_id: "062000/12345678",
+            creditor_id: "abn:51 824 753 556",
+            end_to_end_id: "NPP-E2E-001",
+            remittance_info: "Osko instant invoice settlement",
+        })
+        assert au.is_ok()
+        if au is .Ok(p) { acc += p.amount_minor }
+
+        let us_fn: Result<Pacs008RailProfile, Error> = try validate_payment_instruction(PaymentInstruction {
+            rail: Rail.UsFedNow,
+            currency: "USD",
+            amount_minor: 500_000,
+            debtor_id: "021000021/9876543210",
+            creditor_id: "121000358/1122334455",
+            end_to_end_id: "FDW-E2E-001",
+            remittance_info: "FedNow payroll transfer",
+        })
+        assert us_fn.is_ok()
+        if us_fn is .Ok(p) { acc += p.amount_minor }
+
+        let us_rtp: Result<Pacs008RailProfile, Error> = try validate_payment_instruction(PaymentInstruction {
+            rail: Rail.UsRtp,
+            currency: "USD",
+            amount_minor: 75_000_000,
+            debtor_id: "011000015/ACC998877",
+            creditor_id: "211370545/44556677",
+            end_to_end_id: "RTP-E2E-001",
+            remittance_info: "RTP supplier payout",
+        })
+        assert us_rtp.is_ok()
+        if us_rtp is .Ok(p) { acc += p.amount_minor }
+
+        let eu: Result<Pacs008RailProfile, Error> = try validate_payment_instruction(PaymentInstruction {
+            rail: Rail.EuSepaInst,
+            currency: "EUR",
+            amount_minor: 950_000,
+            debtor_id: "DE89 3704 0044 0532 0130 00",
+            creditor_id: "IE29 AIBK 9311 5212 3456 78",
+            end_to_end_id: "SEPA-E2E-001",
+            remittance_info: "SEPA instant vendor payment",
+        })
+        assert eu.is_ok()
+        if eu is .Ok(p) { acc += p.amount_minor }
+
+        let uk_mod: Result<bool, Error> = try check_uk_modulus("49-92-73", "12345678", dblal_rule)
+        assert uk_mod == .Ok(true)
+        let uk: Result<Pacs008RailProfile, Error> = try validate_payment_instruction(PaymentInstruction {
+            rail: Rail.UkFps,
+            currency: "GBP",
+            amount_minor: 450_000,
+            debtor_id: "499273/12345678",
+            creditor_id: "08-99-99/66374958",
+            end_to_end_id: "FPS-E2E-001",
+            remittance_info: "RENT APR 2026",
+        })
+        assert uk.is_ok()
+        if uk is .Ok(p) { acc += p.amount_minor }
+    }
+    acc.black_box()
+}

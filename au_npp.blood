@@ -1,0 +1,482 @@
+namespace blood_local_rails
+
+/// Standard APCA / AusPayNet minimum Australian bank account number length.
+pub const AU_ACCOUNT_MIN_LEN: u64 = 4
+
+/// Standard APCA / AusPayNet maximum Australian bank account number length.
+pub const AU_ACCOUNT_MAX_LEN: u64 = 9
+
+/// Maximum Osko / NPP extended payment description length (280 characters).
+pub const OSKO_MAX_DESCRIPTION_LEN: u64 = 280
+
+/// Maximum NPP single-transaction scheme ceiling (`$999,999,999.99` AUD in cents).
+pub const NPP_SCHEME_MAX_MINOR: u64 = 99_999_999_999
+
+/// Maximum RFC 5321 / NPP PayID email address length.
+pub const PAYID_EMAIL_MAX_LEN: u64 = 254
+
+/// Maximum RFC 5321 email local-part length.
+pub const PAYID_EMAIL_LOCAL_MAX_LEN: u64 = 64
+
+/// Maximum NPP Organisation ID PayID length.
+pub const PAYID_ORGID_MAX_LEN: u64 = 256
+
+/// Maximum raw input length accepted by `normalize_abn` (guards against separator flooding).
+pub const ABN_MAX_RAW_LEN: u64 = 32
+
+/// Australian state/territory classification encoded by the 3rd BSB digit (`BB S-BBB`).
+@derive(Copy, Eq, Hash, Show)
+pub enum AuBsbState {
+    NswAct
+    Vic
+    Qld
+    SaNt
+    Wa
+    Tas
+    National
+}
+
+/// Supported Australian NPP / Osko PayID proxy identifier types.
+@derive(Copy, Eq, Hash, Show)
+pub enum PayIdType {
+    Email
+    Phone
+    Abn
+    OrgId
+}
+
+/// Configurable Australian NPP / Osko scheme profile.
+@derive(Copy, Eq, Hash, Show)
+pub struct AuNppProfile {
+    pub max_amount_minor: u64
+    pub osko_overlay: bool
+}
+
+/// Standard NPP + Osko profile (`$999,999,999.99` ceiling, 280-char Osko description overlay).
+pub fn AuNppProfile.standard() -> AuNppProfile {
+    AuNppProfile {
+        max_amount_minor: NPP_SCHEME_MAX_MINOR,
+        osko_overlay: true,
+    }
+}
+
+/// Constructs a validated custom NPP/Osko profile enforcing `1 <= max_amount_minor <= NPP_SCHEME_MAX_MINOR`.
+pub fn AuNppProfile.with_cap(max_amount_minor: u64, osko_overlay: bool) -> AuNppProfile fails { Error } {
+    validate_amount_within_cap(max_amount_minor, NPP_SCHEME_MAX_MINOR)?
+    AuNppProfile {
+        max_amount_minor,
+        osko_overlay,
+    }
+}
+
+/// Validates and normalizes an Australian BSB (`XXX-XXX` or `XXXXXX`) into canonical `"XXX-XXX"` form.
+///
+/// Preserves leading zeros (e.g. `"062000"` -> `"062-000"`), rejects non-ASCII digits,
+/// malformed hyphens, and invalid `00` bank prefixes (`000-000` through `009-999`).
+pub fn normalize_bsb(raw: str) -> str fails { Error } {
+    let b: [u8] = raw
+    let n: u64 = b.len()
+    let digits: [u8; 6] = ['0'; 6]
+
+    if n == 6 {
+        for i in 0..6 {
+            if !is_ascii_digit(b[i]) {
+                fail Error.InvalidBsb
+            }
+            digits[i] = b[i]
+        }
+    } else if n == 7 && b[3] == '-' {
+        for i in 0..3 {
+            if !is_ascii_digit(b[i]) {
+                fail Error.InvalidBsb
+            }
+            digits[i] = b[i]
+        }
+        for i in 0..3 {
+            let ch: u8 = b[i + 4]
+            if !is_ascii_digit(ch) {
+                fail Error.InvalidBsb
+            }
+            digits[i + 3] = ch
+        }
+    } else {
+        fail Error.InvalidBsb
+    }
+
+    // AusPayNet bank code (first 2 digits) must be in 01..=99; 00 is unallocated/invalid.
+    if digits[0] == '0' && digits[1] == '0' {
+        fail Error.InvalidBsb
+    }
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(7)
+    out.push_byte(digits[0])
+    out.push_byte(digits[1])
+    out.push_byte(digits[2])
+    out.push_byte('-')
+    out.push_byte(digits[3])
+    out.push_byte(digits[4])
+    out.push_byte(digits[5])
+    out.to_str() ?? fail Error.InvalidBsb
+}
+
+/// Validates an Australian BSB in either `"XXX-XXX"` or `"XXXXXX"` format.
+pub fn validate_bsb(bsb: str) fails { Error } {
+    let _ = normalize_bsb(bsb)?
+}
+
+/// Classifies the geographic state/territory encoded in the 3rd digit of a valid Australian BSB.
+pub fn classify_bsb_state(bsb: str) -> AuBsbState fails { Error } {
+    let norm: str = normalize_bsb(bsb)?
+    let b: [u8] = norm
+    let state_digit: u8 = b[2]
+    if state_digit == '2' {
+        AuBsbState.NswAct
+    } else if state_digit == '3' {
+        AuBsbState.Vic
+    } else if state_digit == '4' {
+        AuBsbState.Qld
+    } else if state_digit == '5' {
+        AuBsbState.SaNt
+    } else if state_digit == '6' {
+        AuBsbState.Wa
+    } else if state_digit == '7' {
+        AuBsbState.Tas
+    } else {
+        AuBsbState.National
+    }
+}
+
+/// Validates an Australian bank account number against standard APCA bounds (`4..=9` ASCII digits).
+/// Rejects non-digits and all-zero account numbers.
+pub fn validate_au_account_number(account: str) fails { Error } {
+    validate_au_account_number_len(account, AU_ACCOUNT_MIN_LEN, AU_ACCOUNT_MAX_LEN)?
+}
+
+/// Validates an Australian bank account number against caller-supplied inclusive digit-length bounds.
+pub fn validate_au_account_number_len(account: str, min_len: u64, max_len: u64) fails { Error } {
+    let b: [u8] = account
+    let n: u64 = b.len()
+    if min_len == 0 || min_len > max_len || n < min_len || n > max_len {
+        fail Error.InvalidAccountNumber
+    }
+    for i in 0..n {
+        if !is_ascii_digit(b[i]) {
+            fail Error.InvalidAccountNumber
+        }
+    }
+    if is_all_zero_bytes(b) {
+        fail Error.InvalidAccountNumber
+    }
+}
+
+/// Validates a compact 11-digit Australian Business Number (ABN) using the exact ATO weighted
+/// mod-89 checksum: subtract 1 from the first digit, multiply by `[10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19]`,
+/// and verify `sum % 89 == 0`.
+pub fn validate_abn(abn: str) fails { Error } {
+    let b: [u8] = abn
+    if b.len() != 11 {
+        fail Error.InvalidAbn
+    }
+    validate_abn_digits(b)?
+}
+
+/// Normalizes an Australian Business Number (ABN) by stripping optional ASCII grouping spaces
+/// (e.g. `"51 824 753 556"` -> `"51824753556"`) and verifying the exact ATO mod-89 checksum.
+pub fn normalize_abn(raw: str) -> str fails { Error } {
+    let b: [u8] = raw
+    let n: u64 = b.len()
+    if n == 0 || n > ABN_MAX_RAW_LEN {
+        fail Error.InvalidAbn
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(11)
+    for i in 0..n {
+        let ch: u8 = b[i]
+        if is_ascii_digit(ch) {
+            out.push_byte(ch)
+        } else if ch != ' ' {
+            fail Error.InvalidAbn
+        }
+    }
+    if out.len() != 11 {
+        fail Error.InvalidAbn
+    }
+    let normalized: str = out.to_str() ?? fail Error.InvalidAbn
+    let nb: [u8] = normalized
+    validate_abn_digits(nb)?
+    normalized
+}
+
+priv fn validate_abn_digits(b: [u8]) fails { Error } {
+    let weights: [u64; 11] = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19]
+    for i in 0..11 {
+        if !is_ascii_digit(b[i]) {
+            fail Error.InvalidAbn
+        }
+    }
+    // ATO ABNs never begin with '0'; subtracting 1 from d0 requires d0 >= 1.
+    if b[0] == '0' {
+        fail Error.InvalidAbn
+    }
+    let d0: u64 = (b[0] - '0').to_u64() - 1
+    let sum: u64 = d0 * weights[0]
+    for i in 1..11 {
+        let d: u64 = (b[i] - '0').to_u64()
+        sum += d * weights[i]
+    }
+    if sum % 89 != 0 {
+        fail Error.InvalidAbn
+    }
+}
+
+/// Validates and canonicalizes an Australian NPP PayID proxy identifier:
+/// - `PayIdType.Email`: RFC-style ASCII `local@domain` normalized to lowercase.
+/// - `PayIdType.Phone`: strict Australian mobile E.164 (`+614XXXXXXXX` or `+61-4XXXXXXXX`)
+///   normalized to canonical NPP format `"+61-4XXXXXXXX"`.
+/// - `PayIdType.Abn`: 11-digit ABN with exact ATO weighted mod-89 checksum, spaces stripped.
+/// - `PayIdType.OrgId`: `1..=256` ASCII `[A-Za-z0-9.-]` with alphanumeric boundaries and no `..`.
+pub fn normalize_payid(kind: PayIdType, raw: str) -> str fails { Error } {
+    match kind {
+        PayIdType.Email => normalize_payid_email(raw)?
+        PayIdType.Phone => normalize_payid_phone(raw)?
+        PayIdType.Abn => normalize_abn(raw)?
+        PayIdType.OrgId => normalize_payid_orgid(raw)?
+    }
+}
+
+/// Validates an Australian NPP PayID proxy identifier without returning the normalized string.
+pub fn validate_payid(kind: PayIdType, raw: str) fails { Error } {
+    let _ = normalize_payid(kind, raw)?
+}
+
+priv fn is_email_local_char(ch: u8) -> bool {
+    is_ascii_alnum(ch)
+        || ch == '.'
+        || ch == '!'
+        || ch == '#'
+        || ch == '$'
+        || ch == '%'
+        || ch == '&'
+        || ch == '\''
+        || ch == '*'
+        || ch == '+'
+        || ch == '-'
+        || ch == '/'
+        || ch == '='
+        || ch == '?'
+        || ch == '^'
+        || ch == '_'
+        || ch == '`'
+        || ch == '{'
+        || ch == '|'
+        || ch == '}'
+        || ch == '~'
+}
+
+priv fn normalize_payid_email(raw: str) -> str fails { Error } {
+    let b: [u8] = raw
+    let n: u64 = b.len()
+    if n > PAYID_EMAIL_MAX_LEN {
+        fail Error.InvalidPayId
+    }
+
+    let at_idx: u64 = n
+    for i in 0..n {
+        if b[i] == '@' {
+            at_idx = i
+            break
+        }
+    }
+    if at_idx == 0 || at_idx > PAYID_EMAIL_LOCAL_MAX_LEN || at_idx == n {
+        fail Error.InvalidPayId
+    }
+
+    // Validate local part: no leading/trailing dot, no consecutive dots, RFC ASCII atoms.
+    if b[0] == '.' || b[at_idx - 1] == '.' {
+        fail Error.InvalidPayId
+    }
+    let prev_dot: bool = false
+    for i in 0..at_idx {
+        let ch: u8 = b[i]
+        if !is_email_local_char(ch) {
+            fail Error.InvalidPayId
+        }
+        if ch == '.' {
+            if prev_dot {
+                fail Error.InvalidPayId
+            }
+            prev_dot = true
+        } else {
+            prev_dot = false
+        }
+    }
+
+    // Validate domain labels separated by '.'; require >= 2 labels and >= 2-alpha TLD.
+    let domain_start: u64 = at_idx + 1
+    let label_start: u64 = domain_start
+    let dot_count: u64 = 0
+    for i in domain_start..n {
+        if b[i] == '.' {
+            validate_domain_label(b, label_start, i)?
+            dot_count += 1
+            label_start = i + 1
+        }
+    }
+    if dot_count == 0 {
+        fail Error.InvalidPayId
+    }
+    validate_domain_label(b, label_start, n)?
+    let tld_len: u64 = n - label_start
+    if tld_len < 2 {
+        fail Error.InvalidPayId
+    }
+    for i in label_start..n {
+        if !is_ascii_alpha(b[i]) {
+            fail Error.InvalidPayId
+        }
+    }
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n {
+        out.push_byte(to_ascii_lower(b[i]))
+    }
+    out.to_str() ?? fail Error.InvalidPayId
+}
+
+priv fn validate_domain_label(b: [u8], start: u64, end: u64) fails { Error } {
+    let label_len: u64 = end - start
+    if label_len == 0 || label_len > 63 {
+        fail Error.InvalidPayId
+    }
+    if b[start] == '-' || b[end - 1] == '-' {
+        fail Error.InvalidPayId
+    }
+    for i in start..end {
+        let ch: u8 = b[i]
+        if !is_ascii_alnum(ch) && ch != '-' {
+            fail Error.InvalidPayId
+        }
+    }
+}
+
+priv fn normalize_payid_phone(raw: str) -> str fails { Error } {
+    let b: [u8] = raw
+    let n: u64 = b.len()
+    let sub_start: u64 = 0
+    if n == 12 {
+        if b[0] != '+' || b[1] != '6' || b[2] != '1' {
+            fail Error.InvalidPayId
+        }
+        sub_start = 3
+    } else if n == 13 {
+        if b[0] != '+' || b[1] != '6' || b[2] != '1' || b[3] != '-' {
+            fail Error.InvalidPayId
+        }
+        sub_start = 4
+    } else {
+        fail Error.InvalidPayId
+    }
+
+    if b[sub_start] != '4' {
+        fail Error.InvalidPayId
+    }
+    for i in (sub_start + 1)..n {
+        if !is_ascii_digit(b[i]) {
+            fail Error.InvalidPayId
+        }
+    }
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(13)
+    out.push_bytes("+61-")
+    for i in sub_start..n {
+        out.push_byte(b[i])
+    }
+    out.to_str() ?? fail Error.InvalidPayId
+}
+
+priv fn normalize_payid_orgid(raw: str) -> str fails { Error } {
+    let b: [u8] = raw
+    let n: u64 = b.len()
+    if n == 0 || n > PAYID_ORGID_MAX_LEN {
+        fail Error.InvalidPayId
+    }
+    if !is_ascii_alnum(b[0]) || !is_ascii_alnum(b[n - 1]) {
+        fail Error.InvalidPayId
+    }
+    let prev_dot: bool = false
+    for i in 0..n {
+        let ch: u8 = b[i]
+        if !is_ascii_alnum(ch) && ch != '.' && ch != '-' {
+            fail Error.InvalidPayId
+        }
+        if ch == '.' {
+            if prev_dot {
+                fail Error.InvalidPayId
+            }
+            prev_dot = true
+        } else {
+            prev_dot = false
+        }
+    }
+    raw.clone()
+}
+
+/// Normalizes an AU NPP participant identifier:
+/// - `"email:<val>"`, `"phone:<val>"`, `"abn:<val>"`, `"orgid:<val>"` (PayID proxies)
+/// - `"<bsb>/<account>"` (BSB + APCA account number)
+pub fn normalize_au_participant_id(raw: str) -> str fails { Error } {
+    let b: [u8] = raw
+    let n: u64 = b.len()
+    if n >= 6 && raw[0..6] == "email:" {
+        let val: str = normalize_payid(PayIdType.Email, raw[6..n].clone())?
+        return "email:${val}"
+    }
+    if n >= 6 && raw[0..6] == "phone:" {
+        let val: str = normalize_payid(PayIdType.Phone, raw[6..n].clone())?
+        return "phone:${val}"
+    }
+    if n >= 4 && raw[0..4] == "abn:" {
+        let val: str = normalize_payid(PayIdType.Abn, raw[4..n].clone())?
+        return "abn:${val}"
+    }
+    if n >= 6 && raw[0..6] == "orgid:" {
+        let val: str = normalize_payid(PayIdType.OrgId, raw[6..n].clone())?
+        return "orgid:${val}"
+    }
+    let (bsb_part, acct_part) = split_slash_pair(raw)?
+    let norm_bsb: str = normalize_bsb(bsb_part)?
+    validate_au_account_number(acct_part)?
+    "${norm_bsb}/${acct_part}"
+}
+
+/// Validates an Australian NPP / Osko payment instruction against `profile`, enforcing `Rail.AuNpp`,
+/// `AUD`, positive integer minor units within cap, canonical BSB/Account or PayID identifiers,
+/// `EndToEndId <= 35` chars, and Osko (`<= 280`) or base NPP (`<= 140`) description length.
+pub fn validate_au_npp_payment(
+    profile: AuNppProfile,
+    instr: PaymentInstruction,
+) -> Pacs008RailProfile fails { Error } {
+    if instr.rail != Rail.AuNpp {
+        fail Error.InvalidRail
+    }
+    if instr.currency != "AUD" {
+        fail Error.InvalidCurrency
+    }
+    validate_amount_within_cap(instr.amount_minor, profile.max_amount_minor)?
+    let norm_debtor: str = normalize_au_participant_id(instr.debtor_id)?
+    let norm_creditor: str = normalize_au_participant_id(instr.creditor_id)?
+    validate_iso_identifier(instr.end_to_end_id)?
+    let max_desc: u64 = if profile.osko_overlay { OSKO_MAX_DESCRIPTION_LEN } else { ISO_REMITTANCE_MAX_LEN }
+    validate_printable_remittance(instr.remittance_info, max_desc)?
+    let inst: str = if profile.osko_overlay { "OSKO" } else { "NPP" }
+    Pacs008RailProfile {
+        rail: Rail.AuNpp,
+        clearing_system_code: "NPP",
+        local_instrument: inst,
+        currency: "AUD",
+        amount_minor: instr.amount_minor,
+        debtor_id: norm_debtor,
+        creditor_id: norm_creditor,
+        end_to_end_id: instr.end_to_end_id.clone(),
+        remittance_info: instr.remittance_info.clone(),
+    }
+}
