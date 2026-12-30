@@ -64,7 +64,7 @@ pub fn bench_validate_all_four_rails(mut b: std.perf.Bencher) -> u64 {
             amount_minor: 500_000,
             debtor_id: "021000021/9876543210",
             creditor_id: "121000358/1122334455",
-            end_to_end_id: "FDW-E2E-001",
+            end_to_end_id: "FDN-E2E-001",
             remittance_info: "FedNow payroll transfer",
         })
         assert us_fn.is_ok()

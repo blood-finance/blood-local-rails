@@ -168,11 +168,10 @@ pub fn validate_us_instant_payment(
     validate_iso_identifier(instr.end_to_end_id)?
     validate_printable_remittance(instr.remittance_info, ISO_REMITTANCE_MAX_LEN)?
 
-    let code: str = clearing_system_code(expected_rail)
     Pacs008RailProfile {
         rail: expected_rail,
-        clearing_system_code: code.clone(),
-        local_instrument: code,
+        clearing_system_code: clearing_system_code(expected_rail),
+        local_instrument: local_instrument(expected_rail),
         currency: "USD",
         amount_minor: instr.amount_minor,
         debtor_id: norm_debtor,

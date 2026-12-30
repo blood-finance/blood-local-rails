@@ -68,12 +68,13 @@ pub struct Pacs008RailProfile {
     pub remittance_info: str
 }
 
-/// Returns the canonical ISO 20022 clearing-system code for a domestic instant rail:
-/// `"NPP"`, `"FDW"`, `"RTP"`, `"SEPA"`, or `"FPS"`.
+/// Returns the canonical ISO 20022 clearing-system code (`ExternalCashClearingSystem1Code`) for a
+/// domestic instant rail: `"NPP"`, `"FDN"` (Federal Reserve FedNow Service; not `"FDW"` Fedwire),
+/// `"RTP"`, `"SEPA"`, or `"FPS"`.
 pub fn clearing_system_code(rail: Rail) -> str {
     match rail {
         Rail.AuNpp => "NPP"
-        Rail.UsFedNow => "FDW"
+        Rail.UsFedNow => "FDN"
         Rail.UsRtp => "RTP"
         Rail.EuSepaInst => "SEPA"
         Rail.UkFps => "FPS"
@@ -81,11 +82,11 @@ pub fn clearing_system_code(rail: Rail) -> str {
 }
 
 /// Returns the canonical ISO 20022 local-instrument code for a domestic instant rail:
-/// `"OSKO"`, `"FDW"`, `"RTP"`, `"INST"`, or `"FPS"`.
+/// `"OSKO"`, `"FDN"`, `"RTP"`, `"INST"`, or `"FPS"`.
 pub fn local_instrument(rail: Rail) -> str {
     match rail {
         Rail.AuNpp => "OSKO"
-        Rail.UsFedNow => "FDW"
+        Rail.UsFedNow => "FDN"
         Rail.UsRtp => "RTP"
         Rail.EuSepaInst => "INST"
         Rail.UkFps => "FPS"

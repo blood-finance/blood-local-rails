@@ -37,31 +37,33 @@ pub fn SepaInstProfile.with_cap(max_amount_minor: u64) -> SepaInstProfile fails 
     }
 }
 
-/// Returns the exact ISO 13616 IBAN length for every EPC SEPA country code (all 36 SEPA
-/// jurisdictions + Gibraltar `GI`, 37 codes total). Fails with `Error.InvalidIban` otherwise.
+/// Returns the exact ISO 13616 IBAN length for every EPC SEPA country code (all 41 EPC SEPA
+/// jurisdictions per EPC409-09 v8.0, including AL, MD, ME, MK, RS, plus Gibraltar `GI`, 42 codes
+/// total). Fails with `Error.InvalidIban` otherwise.
 pub fn sepa_iban_length(country_code: str) -> u64 fails { Error } {
     if country_code == "NO" { 15 }
     else if country_code == "BE" { 16 }
     else if country_code == "DK" || country_code == "FI" || country_code == "NL" { 18 }
-    else if country_code == "SI" { 19 }
+    else if country_code == "MK" || country_code == "SI" { 19 }
     else if country_code == "AT" || country_code == "EE" || country_code == "LT" || country_code == "LU" { 20 }
     else if country_code == "CH" || country_code == "HR" || country_code == "LI" || country_code == "LV" { 21 }
-    else if country_code == "BG" || country_code == "DE" || country_code == "GB" || country_code == "IE" || country_code == "VA" { 22 }
+    else if country_code == "BG" || country_code == "DE" || country_code == "GB" || country_code == "IE" || country_code == "ME" || country_code == "RS" || country_code == "VA" { 22 }
     else if country_code == "GI" { 23 }
-    else if country_code == "AD" || country_code == "CZ" || country_code == "ES" || country_code == "RO" || country_code == "SE" || country_code == "SK" { 24 }
+    else if country_code == "AD" || country_code == "CZ" || country_code == "ES" || country_code == "MD" || country_code == "RO" || country_code == "SE" || country_code == "SK" { 24 }
     else if country_code == "PT" { 25 }
     else if country_code == "IS" { 26 }
     else if country_code == "FR" || country_code == "GR" || country_code == "IT" || country_code == "MC" || country_code == "SM" { 27 }
-    else if country_code == "CY" || country_code == "HU" || country_code == "PL" { 28 }
+    else if country_code == "AL" || country_code == "CY" || country_code == "HU" || country_code == "PL" { 28 }
     else if country_code == "MT" { 31 }
     else { fail Error.InvalidIban }
 }
 
 priv fn validate_sepa_bban(cc: str, bban: [u8]) fails { Error } {
-    // Strictly numeric BBAN jurisdictions.
+    // Strictly numeric BBAN jurisdictions (including ME 18n and RS 18n).
     if cc == "DE" || cc == "AT" || cc == "BE" || cc == "CZ" || cc == "DK" || cc == "EE"
-        || cc == "ES" || cc == "FI" || cc == "HR" || cc == "HU" || cc == "LT" || cc == "NO"
-        || cc == "PL" || cc == "PT" || cc == "SE" || cc == "SI" || cc == "SK" || cc == "VA"
+        || cc == "ES" || cc == "FI" || cc == "HR" || cc == "HU" || cc == "LT" || cc == "ME"
+        || cc == "NO" || cc == "PL" || cc == "PT" || cc == "RS" || cc == "SE" || cc == "SI"
+        || cc == "SK" || cc == "VA"
     {
         for i in 0..bban.len() {
             if !is_ascii_digit(bban[i]) {
@@ -134,7 +136,40 @@ priv fn validate_sepa_bban(cc: str, bban: [u8]) fails { Error } {
         }
         return
     }
-    // Remaining SEPA jurisdictions: strict uppercase ISO 13616 alphanumeric BBAN.
+    // Albania: 8 digits + 16 upper alnum (8n, 16c).
+    if cc == "AL" {
+        for i in 0..8 {
+            if !is_ascii_digit(bban[i]) {
+                fail Error.InvalidIban
+            }
+        }
+        for i in 8..bban.len() {
+            if !is_upper_alnum(bban[i]) {
+                fail Error.InvalidIban
+            }
+        }
+        return
+    }
+    // North Macedonia: 3 digits + 10 upper alnum + 2 digits (3n, 10c, 2n).
+    if cc == "MK" {
+        for i in 0..3 {
+            if !is_ascii_digit(bban[i]) {
+                fail Error.InvalidIban
+            }
+        }
+        for i in 3..13 {
+            if !is_upper_alnum(bban[i]) {
+                fail Error.InvalidIban
+            }
+        }
+        for i in 13..bban.len() {
+            if !is_ascii_digit(bban[i]) {
+                fail Error.InvalidIban
+            }
+        }
+        return
+    }
+    // Remaining SEPA jurisdictions (including MD 2c, 18c): strict uppercase ISO 13616 alphanumeric BBAN.
     for i in 0..bban.len() {
         if !is_upper_alnum(bban[i]) {
             fail Error.InvalidIban

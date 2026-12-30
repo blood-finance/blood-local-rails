@@ -11,10 +11,10 @@ The package declares **`caps: []`** in `package.blood`, uses **zero production `
 | Axis | Verified Status (`Blood 0.0.26 #26b18274`, `macos-arm64`) |
 | :--- | :--- |
 | **Capability Isolation** | `caps: []` · zero production host `needs {}` · zero floating-point operations |
-| **Checks & Sanitizers** | `blood check --all-errors` · `0` lint · 14/14 VM & `-O3` native · `--guard=underflow` · `--asan` |
-| **Timed VM Fuzzing** | `blood test --fuzz 5s` — **0 failures** (1,518 cases, 31 corpus, **894 edges** observed) |
-| **Mutation Testing** | [`blood-mutants`](https://github.com/jackrdye/blood-mutants) unfiltered: **99.79%** (475/476 viable killed, 1 equivalent survivor, **0 unviable**, 0 timeouts) |
-| **Native `-O3` Speed** | `bench_validate_all_four_rails`: **600.6 ns/iter** (5 rails + UK DblAl · ~120 ns/rail) · `bench_validate_iban_and_sepa`: **973.2 ns/iter** (4 SCT Inst + 8 IBAN Mod-97-10 + 4 BIC checks) |
+| **Checks & Sanitizers** | `blood check --all-errors` · `0` lint · 15/15 VM & `-O3` native · `--guard=underflow` · `--asan` |
+| **Timed VM Fuzzing** | `blood test --fuzz 5s` — **0 failures** (1,543 cases, 31 corpus, **897 edges** observed) |
+| **Mutation Testing** | [`blood-mutants`](https://github.com/jackrdye/blood-mutants) unfiltered: **99.80%** (496/497 viable killed, 1 equivalent survivor, **0 unviable**, 0 timeouts) |
+| **Native `-O3` Speed** | `bench_validate_all_four_rails`: **592.9 ns/iter** (5 rails + UK DblAl · ~119 ns/rail) · `bench_validate_iban_and_sepa`: **959.9 ns/iter** (4 SCT Inst + 8 IBAN Mod-97-10 + 4 BIC checks) |
 
 ## Features (`v0.1.0`)
 
@@ -29,9 +29,9 @@ The package declares **`caps: []`** in `package.blood`, uses **zero production `
   - **Osko / NPP Scheme Profile (`AuNppProfile`, `validate_au_npp_payment`):** enforces `AUD`, positive integer minor units within cap (`NPP_SCHEME_MAX_MINOR = 99_999_999_999`), `EndToEndId <= 35` chars, and Osko overlay description (`<= 280` chars) or base NPP (`<= 140` chars).
 - **United States — FedNow & RTP (`us_instant.blood`):**
   - **ABA Routing Transit Number (`validate_aba_routing`, `compute_aba_check_digit`, `is_valid_aba_district`):** exact 9-digit check, Federal Reserve district prefix validation (`00..=12`, `21..=32`, `61..=72`, `80`), all-zero rejection, and strict ABA mod-10 checksum (`3*(d0+d3+d6) + 7*(d1+d4+d7) + (d2+d5+d8) == 0 mod 10`).
-  - **FedNow vs. RTP Profiles (`UsInstantScheme`, `UsInstantProfile`, `validate_us_instant_payment`):** enforces `USD`, explicit scheme caps (`FEDNOW_DEFAULT_MAX_MINOR = 50_000_000` / `$500,000.00`, `RTP_DEFAULT_MAX_MINOR = 100_000_000` / `$1,000,000.00`, configurable via `UsInstantProfile.with_cap`), `1..=17` alphanumeric US account bounds (`validate_us_account_number`), `EndToEndId <= 35`, and `RemittanceInfo <= 140`.
+  - **FedNow vs. RTP Profiles (`UsInstantScheme`, `UsInstantProfile`, `validate_us_instant_payment`):** enforces `USD`, ISO 20022 `ExternalCashClearingSystem1Code` `"FDN"` for FedNow (not `"FDW"` Fedwire) and `"RTP"` for TCH RTP, explicit scheme caps (`FEDNOW_DEFAULT_MAX_MINOR = 50_000_000` / `$500,000.00`, `RTP_DEFAULT_MAX_MINOR = 100_000_000` / `$1,000,000.00`, configurable via `UsInstantProfile.with_cap`), `1..=17` alphanumeric US account bounds (`validate_us_account_number`), `EndToEndId <= 35`, and `RemittanceInfo <= 140`.
 - **European Union — SEPA Instant / `SCT Inst` (`eu_sepa.blood`):**
-  - **ISO 13616 IBAN (`sepa_iban_length`, `validate_iban`, `normalize_iban`, `compute_iban_check_digits`):** exact length registry for all **36 EPC SEPA countries + Gibraltar (`GI`, 37 codes)**, national BBAN structure enforcement, check-digit range enforcement (`02..=98`, rejecting `00`/`01`/`99`), and zero-overflow streaming **ISO 7064 Mod-97-10** checksum.
+  - **ISO 13616 IBAN (`sepa_iban_length`, `validate_iban`, `normalize_iban`, `compute_iban_check_digits`):** exact length registry for all **41 EPC SEPA countries (`EPC409-09 v8.0`, including `AL`, `MD`, `ME`, `MK`, `RS`) + Gibraltar (`GI`, 42 codes)**, national BBAN structure enforcement (including `AL` `8n,16c`, `MD` `2c,18c`, `ME` `18n`, `MK` `3n,10c,2n`, `RS` `18n`), check-digit range enforcement (`02..=98`, rejecting `00`/`01`/`99`), and zero-overflow streaming **ISO 7064 Mod-97-10** checksum.
   - **ISO 9362 BIC / SWIFT (`validate_bic`, `normalize_bic`, `bic_to_bic11`):** strict 8- or 11-character validation (`4 alpha bank + 2 alpha country + 2 alnum location + optional 3 alnum branch`).
   - **SCT Inst Scheme Profile (`SepaInstProfile`, `validate_sepa_inst_payment`):** enforces `EUR`, standard `€100,000.00` cap (`SEPA_INST_STANDARD_MAX_MINOR = 10_000_000`) or configurable EPC 2025 ceiling (`SepaInstProfile.epc2025()` / `with_cap`), `EndToEndId <= 35`, and `RemittanceInfo <= 140`.
 - **United Kingdom — Faster Payments Service (`uk_fps.blood`):**
@@ -39,7 +39,7 @@ The package declares **`caps: []`** in `package.blood`, uses **zero production `
   - **Vocalink Modulus Checking Engine (`ModulusAlgorithm`, `ModulusRule`, `check_uk_modulus`, `check_uk_modulus_chain`):** exact `Mod10`, `Mod11`, and `DblAl` (double alternate digit-sum) weighted checks across the 14-digit `sort_code(6) + account(8)` vector with built-in standard rules (`standard_mod10`, `standard_mod11`, `standard_dblal`) and custom caller-supplied weight tables.
   - **FPS Scheme Profile (`UkFpsProfile`, `validate_fps_reference`, `validate_uk_fps_payment`):** enforces `GBP`, `£1,000,000.00` cap (`FPS_MAX_MINOR = 100_000_000`), `EndToEndId <= 35`, and FPS payment reference (`<= 18` permitted ASCII chars).
 - **Unified Rail Dispatch & ISO 20022 `pacs.008` Envelope (`rail.blood`):**
-  - `Rail` (`AuNpp`, `UsFedNow`, `UsRtp`, `EuSepaInst`, `UkFps`), `clearing_system_code` (`NPP`/`FDW`/`RTP`/`SEPA`/`FPS`), `local_instrument` (`OSKO`/`FDW`/`RTP`/`INST`/`FPS`), `rail_currency`, and `validate_payment_instruction(instr) -> Pacs008RailProfile` ready to hand directly into `blood-iso20022`.
+  - `Rail` (`AuNpp`, `UsFedNow`, `UsRtp`, `EuSepaInst`, `UkFps`), `clearing_system_code` (`NPP`/`FDN`/`RTP`/`SEPA`/`FPS`), `local_instrument` (`OSKO`/`FDN`/`RTP`/`INST`/`FPS`), `rail_currency`, and `validate_payment_instruction(instr) -> Pacs008RailProfile` ready to hand directly into `blood-iso20022`.
 
 ## Install
 
@@ -63,6 +63,22 @@ pub fn route_osko_payment() -> blood_local_rails.Pacs008RailProfile fails { bloo
         remittance_info: "Invoice 2026-042 settlement",
     })?
 }
+
+pub fn route_fednow_payment() -> blood_local_rails.Pacs008RailProfile fails { blood_local_rails.Error } {
+    let profile: blood_local_rails.Pacs008RailProfile = blood_local_rails.validate_payment_instruction(
+        blood_local_rails.PaymentInstruction {
+            rail: blood_local_rails.Rail.UsFedNow,
+            currency: "USD",
+            amount_minor: 250_000,
+            debtor_id: "021000021/10002000",
+            creditor_id: "121000358/ACCT99",
+            end_to_end_id: "FDN-2026-0001",
+            remittance_info: "FedNow instant settlement",
+        },
+    )?
+    assert profile.clearing_system_code == "FDN"
+    profile
+}
 ```
 
 ## Verification & Benchmarks
@@ -82,8 +98,8 @@ blood bench --samples 10 --min-ms 150
 
 | Benchmark | Sampled Median (`-O3`) | p95 | Peak RSS | Notes |
 | :--- | ---: | ---: | ---: | :--- |
-| `blood_local_rails.bench_validate_all_four_rails` | **600.6 ns/iter** | 612.6 ns/iter | 1.8 MiB | Full validation & `Pacs008RailProfile` build across AU NPP/Osko (ABN mod-89), US FedNow, US RTP, EU SEPA Inst (IBAN Mod-97-10), and UK FPS (Vocalink `DblAl`) |
-| `blood_local_rails.bench_validate_iban_and_sepa` | **973.2 ns/iter** | 994.7 ns/iter | 1.8 MiB | 4 full SCT Inst instructions/iter across DE/FR/NL/ES (8 IBAN Mod-97-10 normalizations + 4 BIC checks) |
+| `blood_local_rails.bench_validate_all_four_rails` | **592.9 ns/iter** | 609.1 ns/iter | 1.8 MiB | Full validation & `Pacs008RailProfile` build across AU NPP/Osko (ABN mod-89), US FedNow (`FDN`), US RTP, EU SEPA Inst (IBAN Mod-97-10), and UK FPS (Vocalink `DblAl`) |
+| `blood_local_rails.bench_validate_iban_and_sepa` | **959.9 ns/iter** | 973.7 ns/iter | 1.8 MiB | 4 full SCT Inst instructions/iter across DE/FR/NL/ES (8 IBAN Mod-97-10 normalizations + 4 BIC checks) |
 
 ## Contributing & Security
 

@@ -403,11 +403,12 @@ test "US account numbers and FedNow vs RTP scheme caps and profiles" {
         amount_minor: FEDNOW_DEFAULT_MAX_MINOR,
         debtor_id: "021000021/10002000",
         creditor_id: "121000358/ACCT99",
-        end_to_end_id: "FDW-2026-0001",
+        end_to_end_id: "FDN-2026-0001",
         remittance_info: "FedNow max cap check",
     })?
-    assert fn_ok.clearing_system_code == "FDW"
-    assert fn_ok.local_instrument == "FDW"
+    assert fn_ok.clearing_system_code == "FDN"
+    assert fn_ok.clearing_system_code != "FDW"
+    assert fn_ok.local_instrument == "FDN"
 
     assert (try validate_payment_instruction(PaymentInstruction {
         rail: Rail.UsFedNow,
@@ -415,7 +416,7 @@ test "US account numbers and FedNow vs RTP scheme caps and profiles" {
         amount_minor: FEDNOW_DEFAULT_MAX_MINOR + 1,
         debtor_id: "021000021/10002000",
         creditor_id: "121000358/ACCT99",
-        end_to_end_id: "FDW-OVER",
+        end_to_end_id: "FDN-OVER",
         remittance_info: "",
     })) == .Err(Error.AmountExceedsLimit)
 
@@ -468,24 +469,26 @@ test "US account numbers and FedNow vs RTP scheme caps and profiles" {
 }
 
 // =============================================================================
-// 3. European Union — SEPA Instant (37 SEPA IBAN Countries, Mod-97-10, BIC, SCT Inst)
+// 3. European Union — SEPA Instant (42 SEPA IBAN Codes per EPC409-09 v8.0 + GI)
 // =============================================================================
 
-test "EU SEPA IBAN 37-country length registry, BBAN structures, Mod-97-10, and check digits" {
-    // Verify EVERY single one of the 37 registered SEPA country lengths + dynamic check-digit roundtrip
-    let codes: [str; 37] = [
-        "NO", "BE", "DK", "FI", "NL", "SI", "AT", "EE", "LT", "LU",
-        "CH", "HR", "LI", "LV", "BG", "DE", "GB", "IE", "VA", "GI",
-        "AD", "CZ", "ES", "RO", "SE", "SK", "PT", "IS", "FR", "GR",
-        "IT", "MC", "SM", "CY", "HU", "PL", "MT",
+test "EU SEPA IBAN 42-code length registry, BBAN structures, Mod-97-10, and check digits" {
+    // Verify EVERY single one of the 42 registered SEPA country codes (41 EPC SEPA + GI)
+    let codes: [str; 42] = [
+        "NO", "BE", "DK", "FI", "NL", "MK", "SI", "AT", "EE", "LT",
+        "LU", "CH", "HR", "LI", "LV", "BG", "DE", "GB", "IE", "ME",
+        "RS", "VA", "GI", "AD", "CZ", "ES", "MD", "RO", "SE", "SK",
+        "PT", "IS", "FR", "GR", "IT", "MC", "SM", "AL", "CY", "HU",
+        "PL", "MT",
     ]
-    let lens: [u64; 37] = [
-        15, 16, 18, 18, 18, 19, 20, 20, 20, 20,
-        21, 21, 21, 21, 22, 22, 22, 22, 22, 23,
-        24, 24, 24, 24, 24, 24, 25, 26, 27, 27,
-        27, 27, 27, 28, 28, 28, 31,
+    let lens: [u64; 42] = [
+        15, 16, 18, 18, 18, 19, 19, 20, 20, 20,
+        20, 21, 21, 21, 21, 22, 22, 22, 22, 22,
+        22, 22, 23, 24, 24, 24, 24, 24, 24, 24,
+        25, 26, 27, 27, 27, 27, 27, 28, 28, 28,
+        28, 31,
     ]
-    for i in 0..37 {
+    for i in 0..42 {
         let cc: str = codes[i]
         let expected: u64 = lens[i]
         assert sepa_iban_length(cc)? == expected
@@ -512,7 +515,7 @@ test "EU SEPA IBAN 37-country length registry, BBAN structures, Mod-97-10, and c
     assert (try sepa_iban_length("US")) == .Err(Error.InvalidIban)
     assert (try sepa_iban_length("XX")) == .Err(Error.InvalidIban)
 
-    // Real official IBAN golden vectors across DE, GB, FR, NL, ES, IE, IT, BE, AT, PT, FI, LU, GR, CH, NO, MT, MC, SM, LI
+    // Real official IBAN golden vectors including the 5 EPC409-09 v8.0 SEPA countries (AL, MD, ME, MK, RS)
     let official: Vec<str> = [
         "DE89370400440532013000",
         "GB29NWBK60161331926819",
@@ -533,6 +536,11 @@ test "EU SEPA IBAN 37-country length registry, BBAN structures, Mod-97-10, and c
         "MC5811222000010123456789030",
         "SM86U0322509800000000270100",
         "LI21088100002324013AA",
+        "AL47212110090000000235698741",
+        "MD24AG000225100013104168",
+        "ME25505000012345678951",
+        "MK07250120000058984",
+        "RS35260005601001611379",
     ]
     for ib in official {
         validate_iban(ib)?
@@ -574,12 +582,12 @@ test "EU SEPA IBAN 37-country length registry, BBAN structures, Mod-97-10, and c
     assert (try validate_iban("DE/5370400440532013000")) == .Err(Error.InvalidIban) // non-digit b[2] (< '0')
     assert (try validate_iban("DEA0370400440532013009")) == .Err(Error.InvalidIban) // non-digit b[2], mod97 == 1
 
-    // Every numeric-BBAN SEPA country must reject a letter 'A' in its BBAN
-    let num_ccs: [str; 18] = [
-        "DE", "AT", "BE", "CZ", "DK", "EE", "ES", "FI", "HR",
-        "HU", "LT", "NO", "PL", "PT", "SE", "SI", "SK", "VA",
+    // Every numeric-BBAN SEPA country (20 codes, including ME and RS) must reject a letter 'A' in its BBAN
+    let num_ccs: [str; 20] = [
+        "DE", "AT", "BE", "CZ", "DK", "EE", "ES", "FI", "HR", "HU",
+        "LT", "ME", "NO", "PL", "PT", "RS", "SE", "SI", "SK", "VA",
     ]
-    for i in 0..18 {
+    for i in 0..20 {
         let cc: str = num_ccs[i]
         let bban_len: u64 = sepa_iban_length(cc)? - 4
         let bad_bb: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bban_len)
@@ -830,13 +838,15 @@ test "UK FPS scheme profile, £1M cap, and 18-char reference charset validation"
 
 test "Rail metadata helpers and ISO EndToEndId / RemittanceInfo exact boundaries" {
     assert clearing_system_code(Rail.AuNpp) == "NPP"
-    assert clearing_system_code(Rail.UsFedNow) == "FDW"
+    assert clearing_system_code(Rail.UsFedNow) == "FDN"
+    assert clearing_system_code(Rail.UsFedNow) != "FDW"
     assert clearing_system_code(Rail.UsRtp) == "RTP"
     assert clearing_system_code(Rail.EuSepaInst) == "SEPA"
     assert clearing_system_code(Rail.UkFps) == "FPS"
 
     assert local_instrument(Rail.AuNpp) == "OSKO"
-    assert local_instrument(Rail.UsFedNow) == "FDW"
+    assert local_instrument(Rail.UsFedNow) == "FDN"
+    assert local_instrument(Rail.UsFedNow) != "FDW"
     assert local_instrument(Rail.UsRtp) == "RTP"
     assert local_instrument(Rail.EuSepaInst) == "INST"
     assert local_instrument(Rail.UkFps) == "FPS"
@@ -934,6 +944,102 @@ test "Rail metadata helpers and ISO EndToEndId / RemittanceInfo exact boundaries
         end_to_end_id: "E2E-1",
         remittance_info: "bad\tchar",
     })) == .Err(Error.InvalidReference)
+}
+
+test "Regression: FedNow uses ISO 20022 FDN (not FDW) and EPC409-09 v8.0 SEPA countries (AL, MD, ME, MK, RS)" {
+    // 1. ISO 20022 ExternalCashClearingSystem1Code for Federal Reserve FedNow Service is "FDN" (not "FDW" Fedwire)
+    assert clearing_system_code(Rail.UsFedNow) == "FDN"
+    assert clearing_system_code(Rail.UsFedNow) != "FDW"
+    assert local_instrument(Rail.UsFedNow) == "FDN"
+    let fn_prof: Pacs008RailProfile = validate_us_instant_payment(
+        UsInstantProfile.fednow_default(),
+        PaymentInstruction {
+            rail: Rail.UsFedNow,
+            currency: "USD",
+            amount_minor: 42_500,
+            debtor_id: "021000021/123456789",
+            creditor_id: "121000358/987654321",
+            end_to_end_id: "FDN-REG-0001",
+            remittance_info: "ISO 20022 FDN check",
+        },
+    )?
+    assert fn_prof.clearing_system_code == "FDN"
+    assert fn_prof.clearing_system_code != "FDW"
+    assert fn_prof.local_instrument == "FDN"
+
+    // 2. All 5 newly admitted EPC SEPA countries (EPC409-09 v8.0): AL (28), MD (24), ME (22), MK (19), RS (22)
+    validate_iban("AL47212110090000000235698741")?
+    validate_iban("AL6721211009A00000023569874Z")? // AL 8n,16c boundary: letters at BBAN[8] and BBAN[23]
+    validate_iban("MD24AG000225100013104168")? // SWIFT official Moldova IBAN
+    validate_iban("ME25505000012345678951")?
+    validate_iban("MK07250120000058984")?
+    validate_iban("MK33250A20000058Z84")? // MK 3n,10c,2n boundary: letters at BBAN[3] and BBAN[12]
+    validate_iban("RS35260005601001611379")?
+
+    // Full SCT Inst payment validation across all 5 newly admitted EPC SEPA jurisdictions
+    let sepa_std: SepaInstProfile = SepaInstProfile.standard()
+    let md_al: Pacs008RailProfile = validate_sepa_inst_payment(sepa_std, PaymentInstruction {
+        rail: Rail.EuSepaInst,
+        currency: "EUR",
+        amount_minor: 150_000,
+        debtor_id: "MD24 AG00 0225 1000 1310 4168",
+        creditor_id: "AL47 2121 1009 0000 0002 3569 8741",
+        end_to_end_id: "SEPA-MD-AL-01",
+        remittance_info: "EPC409-09 v8.0 Moldova to Albania",
+    })?
+    assert md_al.clearing_system_code == "SEPA"
+    assert md_al.local_instrument == "INST"
+    assert md_al.debtor_id == "MD24AG000225100013104168"
+    assert md_al.creditor_id == "AL47212110090000000235698741"
+
+    let me_mk: Pacs008RailProfile = validate_sepa_inst_payment(sepa_std, PaymentInstruction {
+        rail: Rail.EuSepaInst,
+        currency: "EUR",
+        amount_minor: 75_000,
+        debtor_id: "ME25 5050 0001 2345 6789 51",
+        creditor_id: "MK07 2501 2000 0058 984",
+        end_to_end_id: "SEPA-ME-MK-01",
+        remittance_info: "EPC409-09 v8.0 Montenegro to North Macedonia",
+    })?
+    assert me_mk.debtor_id == "ME25505000012345678951"
+    assert me_mk.creditor_id == "MK07250120000058984"
+
+    let rs_md: Pacs008RailProfile = validate_sepa_inst_payment(sepa_std, PaymentInstruction {
+        rail: Rail.EuSepaInst,
+        currency: "EUR",
+        amount_minor: 50_000,
+        debtor_id: "RS35 2600 0560 1001 6113 79",
+        creditor_id: "MD24AG000225100013104168",
+        end_to_end_id: "SEPA-RS-MD-01",
+        remittance_info: "EPC409-09 v8.0 Serbia to Moldova",
+    })?
+    assert rs_md.debtor_id == "RS35260005601001611379"
+    assert rs_md.creditor_id == "MD24AG000225100013104168"
+
+    // Wrong lengths for all 5 newly admitted countries fail
+    assert (try validate_iban("AL4721211009000000023569874")) == .Err(Error.InvalidIban) // 27 != 28
+    assert (try validate_iban("AL472121100900000002356987410")) == .Err(Error.InvalidIban) // 29 != 28
+    assert (try validate_iban("MD24AG00022510001310416")) == .Err(Error.InvalidIban) // 23 != 24
+    assert (try validate_iban("MD24AG0002251000131041680")) == .Err(Error.InvalidIban) // 25 != 24
+    assert (try validate_iban("ME2550500001234567895")) == .Err(Error.InvalidIban) // 21 != 22
+    assert (try validate_iban("ME255050000123456789510")) == .Err(Error.InvalidIban) // 23 != 22
+    assert (try validate_iban("MK0725012000005898")) == .Err(Error.InvalidIban) // 18 != 19
+    assert (try validate_iban("MK072501200000589840")) == .Err(Error.InvalidIban) // 20 != 19
+    assert (try validate_iban("RS3526000560100161137")) == .Err(Error.InvalidIban) // 21 != 22
+    assert (try validate_iban("RS352600056010016113790")) == .Err(Error.InvalidIban) // 23 != 22
+
+    // Bad BBAN shapes at exact boundaries for AL (8n, 16c), MD (2c, 18c), ME (18n), MK (3n, 10c, 2n), RS (18n)
+    assert (try compute_iban_check_digits("AL", "2121100A0000000235698741")) == .Err(Error.InvalidIban) // letter in AL 8n (idx 7)
+    assert (try compute_iban_check_digits("AL", "21211009-000000235698741")) == .Err(Error.InvalidIban) // non-alnum in AL 16c (idx 8)
+    assert (try compute_iban_check_digits("AL", "21211009000000023569874-")) == .Err(Error.InvalidIban) // non-alnum in AL 16c (idx 23)
+    assert (try compute_iban_check_digits("MD", "AG00022510001310416-")) == .Err(Error.InvalidIban) // non-alnum in MD 20c
+    assert (try compute_iban_check_digits("ME", "50500001234567895A")) == .Err(Error.InvalidIban) // letter in ME 18n
+    assert (try compute_iban_check_digits("RS", "26000560100161137A")) == .Err(Error.InvalidIban) // letter in RS 18n
+    assert (try compute_iban_check_digits("MK", "25A120000058984")) == .Err(Error.InvalidIban) // letter in MK 3n (idx 2)
+    assert (try compute_iban_check_digits("MK", "250-20000058984")) == .Err(Error.InvalidIban) // non-alnum in MK 10c (idx 3)
+    assert (try compute_iban_check_digits("MK", "250120000058-84")) == .Err(Error.InvalidIban) // non-alnum in MK 10c (idx 12)
+    assert (try compute_iban_check_digits("MK", "2501200000589A4")) == .Err(Error.InvalidIban) // letter in MK trailing 2n (idx 13)
+    assert (try compute_iban_check_digits("MK", "25012000005898A")) == .Err(Error.InvalidIban) // letter in MK trailing 2n (idx 14)
 }
 
 // =============================================================================
