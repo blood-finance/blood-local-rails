@@ -1,10 +1,10 @@
 # `blood-local-rails`
 
+**A pure, deterministic, zero-capability (`caps: []`) regional instant-payment rail validator and ISO 20022 `pacs.008` profile mapper for Australia (NPP/Osko), US (FedNow & RTP), EU (SEPA Instant), and UK (Faster Payments) written in [Blood](https://github.com/anomalyco/blood).**
+
 > **Experimental / Pre-Alpha — Unaudited:** Built on pre-alpha `anomalyco/blood` (`v0.0.26`). Provides deterministic domestic instant-payment rail validation, canonical account/proxy normalization, scheme-limit verification, and ISO 20022 `pacs.008` rail-profile mapping; live PayID directory resolution, Confirmation of Payee (CoP), sanctions screening, bank directory allocation lookups, and settlement routing belong to higher-level orchestration layers. Do **not** route live production payments without an independent audit.
 
-**`blood-local-rails`** is a pure, deterministic, zero-capability (`caps: []`) regional instant-payment rail validation and ISO 20022 `pacs.008` profile-mapping library written in [Blood](https://github.com/anomalyco/blood), covering **Australia (NPP / Osko)**, **United States (FedNow & RTP)**, **European Union (SEPA Instant / SCT Inst)**, and **United Kingdom (Faster Payments Service / FPS)**.
-
-The package declares **`caps: []`** in `package.blood`, uses **zero production `needs { ... }` host services**, and performs **zero floating-point operations** — all monetary caps, minor-unit amounts, and checksum algorithms run on exact integer and ASCII-byte arithmetic.
+Declares **`caps: []`** in `package.blood`, uses **zero production `needs { ... }` host services**, and performs **zero floating-point operations** — all monetary caps, minor-unit amounts, and checksum algorithms run on exact integer and ASCII-byte arithmetic.
 
 ## Verification & Performance Scorecard
 
@@ -80,6 +80,8 @@ pub fn route_fednow_payment() -> blood_local_rails.Pacs008RailProfile fails { bl
     profile
 }
 ```
+
+> Star `blood-local-rails` to keep AU NPP/Osko, US FedNow/RTP, EU SEPA Instant, and UK FPS validators and `pacs.008` profiles handy.
 
 ## Verification & Benchmarks
 
