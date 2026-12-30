@@ -2,13 +2,13 @@
 
 **A pure, deterministic, zero-capability (`caps: []`) regional instant-payment rail validator and ISO 20022 `pacs.008` profile mapper for Australia (NPP/Osko), US (FedNow & RTP), EU (SEPA Instant), and UK (Faster Payments) written in [Blood](https://github.com/anomalyco/blood).**
 
-> **Experimental / Pre-Alpha — Unaudited:** Built on pre-alpha `anomalyco/blood` (`v0.0.26`). Provides deterministic domestic instant-payment rail validation, canonical account/proxy normalization, scheme-limit verification, and ISO 20022 `pacs.008` rail-profile mapping; live PayID directory resolution, Confirmation of Payee (CoP), sanctions screening, bank directory allocation lookups, and settlement routing belong to higher-level orchestration layers. Do **not** route live production payments without an independent audit.
+> **Experimental / Pre-Alpha — Unaudited:** Built on pre-alpha `anomalyco/blood` (`v0.0.28`). Provides deterministic domestic instant-payment rail validation, canonical account/proxy normalization, scheme-limit verification, and ISO 20022 `pacs.008` rail-profile mapping; live PayID directory resolution, Confirmation of Payee (CoP), sanctions screening, bank directory allocation lookups, and settlement routing belong to higher-level orchestration layers. Do **not** route live production payments without an independent audit.
 
 Declares **`caps: []`** in `package.blood`, uses **zero production `needs { ... }` host services**, and performs **zero floating-point operations** — all monetary caps, minor-unit amounts, and checksum algorithms run on exact integer and ASCII-byte arithmetic.
 
 ## Verification & Performance Scorecard
 
-| Axis | Verified Status (`Blood 0.0.26 #26b18274`, `macos-arm64`) |
+| Axis | Verified Status (`Blood 0.0.28 #43475fb3` check/lint/test; fuzz/mutants/benches `0.0.26`, `macos-arm64`) |
 | :--- | :--- |
 | **Capability Isolation** | `caps: []` · zero production host `needs {}` · zero floating-point operations |
 | **Checks & Sanitizers** | `blood check --all-errors` · `0` lint · 15/15 VM & `-O3` native · `--guard=underflow` · `--asan` |
