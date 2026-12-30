@@ -1,10 +1,31 @@
-# `blood-local-rails`
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg" />
+    <img src="assets/banner-dark.svg" alt="blood-local-rails — Regional instant rails: AU NPP/Osko, US FedNow/RTP, EPC SEPA Inst & UK FPS" width="100%" />
+  </picture>
+</div>
 
-**A pure, deterministic, zero-capability (`caps: []`) regional instant-payment rail validator and ISO 20022 `pacs.008` profile mapper for Australia (NPP/Osko), US (FedNow & RTP), EU (SEPA Instant), and UK (Faster Payments) written in [Blood](https://github.com/anomalyco/blood).**
+<p align="center">
+  <strong>Regional instant rails: AU NPP/Osko, US FedNow/RTP, EPC SEPA Inst &amp; UK FPS.</strong>
+</p>
 
-> **Experimental / Pre-Alpha — Unaudited:** Built on pre-alpha `anomalyco/blood` (`v0.0.28`). Provides deterministic domestic instant-payment rail validation, canonical account/proxy normalization, scheme-limit verification, and ISO 20022 `pacs.008` rail-profile mapping; live PayID directory resolution, Confirmation of Payee (CoP), sanctions screening, bank directory allocation lookups, and settlement routing belong to higher-level orchestration layers. Do **not** route live production payments without an independent audit.
+<p align="center">
+  <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/Blood-0.0.26-dc2626?style=flat-square" alt="Blood 0.0.26" /></a>
+  <img src="https://img.shields.io/badge/caps-none%20%5B%5D-dc2626?style=flat-square" alt="caps: []" />
+  <a href="https://github.com/jackrdye/blood-mutants"><img src="https://img.shields.io/badge/mutants-99.80%25-238636?style=flat-square" alt="Mutation kill rate 99.80%" /></a>
+  <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-1f6feb?style=flat-square" alt="MIT OR Apache-2.0" /></a>
+</p>
 
-Declares **`caps: []`** in `package.blood`, uses **zero production `needs { ... }` host services**, and performs **zero floating-point operations** — all monetary caps, minor-unit amounts, and checksum algorithms run on exact integer and ASCII-byte arithmetic.
+<p align="center">
+  <a href="#verification--performance-scorecard">Scorecard</a> ·
+  <a href="#install">Quickstart</a> ·
+  <a href="#quick-example">Demo</a> ·
+  <a href="https://github.com/blood-finance">Blood Finance Org</a>
+</p>
+
+> [!WARNING]
+> **Pre-alpha / unaudited.** Built on pre-alpha `anomalyco/blood` (`v0.0.26`). Not audited and not intended for production real-money funds — use synthetic data only.
 
 ## Verification & Performance Scorecard
 
