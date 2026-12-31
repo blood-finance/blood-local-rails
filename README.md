@@ -68,6 +68,25 @@
 blood pkg add github:blood-finance/blood-local-rails@v0.1.0 --name blood_local_rails
 ```
 
+Or pin directly in `package.blood` with zero ambient capabilities:
+
+```blood
+deps: [
+    Dep {
+        name: "blood_local_rails"
+        source: .Git {
+            url: "https://github.com/blood-finance/blood-local-rails"
+            tag: "v0.1.0"
+        }
+        caps: []
+    }
+]
+```
+
+```sh
+blood pkg lock && blood map blood_local_rails
+```
+
 ## Quick Example
 
 ```blood
@@ -126,7 +145,7 @@ blood bench --samples 10 --min-ms 150
 
 ## Contributing & Security
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+See [AGENTS.md](AGENTS.md) (for coding agents & fast repo orientation), [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md).
 
 ## License
 
